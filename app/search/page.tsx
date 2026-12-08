@@ -132,7 +132,7 @@ function SearchContent() {
       }}>
         <label htmlFor="bible-search">Keywords, reference, or Strong&apos;s number</label>
         <div className="searchInputRow">
-          <input id="bible-search" type="search" value={draft} maxLength={160} required
+          <input id="bible-search" type="search" value={loading ? query : draft} readOnly={loading} maxLength={160} required
             onChange={(event) => setDraft(event.target.value)} placeholder={'"good shepherd", John 3:16, G26'} />
           <button type="submit" disabled={loading || !draft.trim()}>Search</button>
         </div>
@@ -170,7 +170,7 @@ function SearchContent() {
     </article>
 
     <div role="status" aria-live="polite">
-      {loading ? <p className="muted">Searching Scripture…</p> : null}
+      {loading ? <p className="muted">Searching Scripture for “{query}”…</p> : null}
       {data && "notice" in data && data.notice ? <p className="muted">{data.notice}</p> : null}
       {data?.mode === "text" ? <p className="searchResultCount">{data.total.toLocaleString()} matching verse{data.total === 1 ? "" : "s"}{translation === "all" ? " across local English editions (one result per verse)" : ""}.</p> : null}
       {data?.mode === "text" && data.ignoredStopWords?.length ? <p className="muted searchHint">

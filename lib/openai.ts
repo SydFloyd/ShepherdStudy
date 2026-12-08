@@ -3,7 +3,7 @@ import { z } from "zod";
 
 import { extractScriptureReferencesFromText } from "@/lib/scripture";
 import { StudyMode } from "@/lib/study-contract";
-import { createAiJsonCompletion } from "@/lib/ai-provider";
+import { createAiJsonCompletion, createAiJsonStreamCompletion } from "@/lib/ai-provider";
 import { getAiModelForTier } from "@/lib/model-tier";
 import type { QuotaTier } from "@/lib/quota";
 import type { GroundedStudyCandidates } from "@/lib/knowledge-tree-contract";
@@ -208,6 +208,8 @@ export async function generateStudyRecommendations(input: {
   }>;
   tier?: QuotaTier;
   groundedCandidates?: GroundedStudyCandidates;
+  onAnswerDelta?: (delta: string) => void;
+  signal?: AbortSignal;
 }): Promise<StudyResponse> {
   const model = getAiModelForTier(input.tier ?? "ANONYMOUS");
 
@@ -241,15 +243,20 @@ Use these candidates when relevant, or go beyond them. Return canonical English 
       content: message.content
     }));
 
-  const response = await createAiJsonCompletion({
+  const request = {
     model,
     schema: studyResponseSchema,
     messages: [
       { role: "system", content: systemPrompt },
       ...historyMessages,
       { role: "user", content: userPrompt }
-    ]
-  });
+    ] satisfies OpenAI.Chat.Completions.ChatCompletionMessageParam[]
+  };
+  const response = input.onAnswerDelta
+    ? await createAiJsonStreamCompletion({
+        ...request, streamField: "answer", onFieldDelta: input.onAnswerDelta, signal: input.signal
+      })
+    : await createAiJsonCompletion(request);
   const sanitized = stripLeakedRecommendationBlock(response.answer);
   const mergedRecommendations = mergeRecommendations({
     recommendations: response.recommendations,

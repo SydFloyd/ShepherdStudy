@@ -142,7 +142,7 @@ function CompareContent() {
   const searchParams = useSearchParams();
   const requestedReference = searchParams.get("ref")?.trim() || DEFAULT_REFERENCE;
   const requestedTranslations = searchParams.get("translations") ?? `${DEFAULT_BIBLE_TRANSLATION},kjv`;
-  const [referenceInput, setReferenceInput] = useState(DEFAULT_REFERENCE);
+  const [referenceInput, setReferenceInput] = useState(requestedReference);
   const [translations, setTranslations] = useState<string[]>([DEFAULT_BIBLE_TRANSLATION, "kjv"]);
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -240,7 +240,7 @@ function CompareContent() {
           navigate(referenceInput.trim() || activeReference, translations, undefined, true);
         }}>
           <label className="srOnly" htmlFor="compare-reference">Scripture reference</label>
-          <input id="compare-reference" value={referenceInput} onChange={(event) => setReferenceInput(event.target.value)} placeholder="John 1:1-5" maxLength={120} required />
+          <input id="compare-reference" value={isLoading ? requestedReference : referenceInput} readOnly={isLoading} onChange={(event) => setReferenceInput(event.target.value)} placeholder="John 1:1-5" maxLength={120} required />
           <button type="submit" disabled={isLoading}>{isLoading ? "Comparing…" : "Compare"}</button>
         </form>
       </div>
@@ -276,7 +276,7 @@ function CompareContent() {
         </div>
       </div>
       {error ? <p role="alert">{error}</p> : null}
-      <p className="muted" role="status" aria-live="polite">{isLoading ? "Loading passage…" : `${translations.length} translations selected`}</p>
+      <p className="muted" role="status" aria-live="polite">{isLoading ? `Comparing “${requestedReference}”…` : `${translations.length} translations selected`}</p>
     </article>
 
     {data ? <article className="card">

@@ -1,5 +1,6 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 
+import { createSseEventParser } from "@/lib/ai-json-stream";
 import { BibleTranslationId, isEsvTranslation } from "@/lib/bible";
 import {
   PassagePreviewPayload,
@@ -23,14 +24,84 @@ type SubmitPromptInput = {
   entryInput: string;
 };
 
+type StudyStreamMeta = Pick<StudyResponsePayload, "passages" | "relatedNeighborhoods">;
+
+class StudyRequestError extends Error {
+  constructor(status: number, message: string) {
+    super(`Study request failed (${status}): ${message}`);
+  }
+}
+
+async function readStudyStream(response: Response, handlers: {
+  onMeta: (meta: StudyStreamMeta) => void;
+  onDelta: (text: string) => void;
+}): Promise<StudyResponsePayload> {
+  if (!response.body) throw new Error("Missing study response stream.");
+  const reader = response.body.getReader();
+  const decoder = new TextDecoder();
+  let result: StudyResponsePayload | undefined;
+  const parser = createSseEventParser(({ event, data }) => {
+    if (result) return;
+    switch (event) {
+      case "meta":
+        handlers.onMeta(JSON.parse(data) as StudyStreamMeta);
+        break;
+      case "delta": {
+        const { text } = JSON.parse(data) as { text: string };
+        handlers.onDelta(text);
+        break;
+      }
+      case "done":
+        result = JSON.parse(data) as StudyResponsePayload;
+        break;
+      case "error": {
+        const { error, status } = JSON.parse(data) as { error: string; status: number };
+        throw new StudyRequestError(status, error);
+      }
+    }
+  });
+
+  try {
+    while (!result) {
+      const { value, done } = await reader.read();
+      parser.push(decoder.decode(value, { stream: !done }));
+      if (done) break;
+    }
+    if (!result) throw new Error("Study response stream ended early.");
+    return result;
+  } finally {
+    void reader.cancel().catch(() => undefined);
+    reader.releaseLock();
+  }
+}
+
 export function useStudySession() {
   const [turns, setTurns] = useState<StudyTurn[]>([]);
   const [threads, setThreads] = useState<StudyThreadSummary[]>([]);
   const [activeThreadId, setActiveThreadId] = useState<string | null>(null);
   const [pendingTurn, setPendingTurn] = useState<PendingStudyTurn | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [isLoading, setIsLoading] = useState(false);
   const [isHistoryLoading, setIsHistoryLoading] = useState(false);
+  const activeRequest = useRef<AbortController | null>(null);
+  const turnSequence = useRef(0);
+  const isLoading = pendingTurn !== null;
+
+  function cancelPendingStudy() {
+    activeRequest.current?.abort();
+  }
+
+  const discardPendingStudy = useCallback(() => {
+    const request = activeRequest.current;
+    activeRequest.current = null;
+    request?.abort();
+    setPendingTurn(null);
+  }, []);
+
+  useEffect(() => () => {
+    const request = activeRequest.current;
+    activeRequest.current = null;
+    request?.abort();
+  }, []);
 
   function upsertThread(summary: StudyThreadSummary) {
     setThreads((current) => {
@@ -62,6 +133,7 @@ export function useStudySession() {
   }, [loadThreads]);
 
   async function loadThread(threadId: string) {
+    discardPendingStudy();
     setIsHistoryLoading(true);
     const response = await fetch(`/api/study/threads/${threadId}`);
     const data = (await parseJsonSafe(response)) as
@@ -100,6 +172,7 @@ export function useStudySession() {
     setThreads((current) => current.filter((item) => item.id !== threadId));
 
     if (activeThreadId === threadId) {
+      discardPendingStudy();
       setActiveThreadId(null);
       setTurns([]);
     }
@@ -135,11 +208,11 @@ export function useStudySession() {
   }
 
   const startNewThread = useCallback(() => {
+    discardPendingStudy();
     setActiveThreadId(null);
     setTurns([]);
-    setPendingTurn(null);
     setError(null);
-  }, []);
+  }, [discardPendingStudy]);
 
   function buildPreviewPassage(
     preview: PassagePreviewPayload
@@ -161,6 +234,7 @@ export function useStudySession() {
     pendingId: string;
     references: string[];
     translation: BibleTranslationId;
+    signal: AbortSignal;
   }) {
     const pendingReferences = isEsvTranslation(input.translation)
       ? input.references.slice(0, 1)
@@ -170,6 +244,7 @@ export function useStudySession() {
         const response = await fetch("/api/passage-preview", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
+          signal: input.signal,
           body: JSON.stringify({
             reference,
             translation: input.translation
@@ -190,7 +265,7 @@ export function useStudySession() {
     const passages = previews.filter(
       (item): item is NonNullable<StudyResponsePayload["passage"]> => Boolean(item)
     );
-    if (passages.length === 0) {
+    if (input.signal.aborted || passages.length === 0) {
       return;
     }
 
@@ -211,7 +286,21 @@ export function useStudySession() {
     kind: "prompt" | "verse";
     userText: string;
   }) {
-    const pendingId = `pending-${Date.now()}`;
+    if (activeRequest.current) return null;
+    const request = new AbortController();
+    const preview = new AbortController();
+    activeRequest.current = request;
+    const pendingId = `study-${++turnSequence.current}`;
+    const hasInputPassages = input.passages.length > 0;
+    setPendingTurn({
+      id: pendingId,
+      kind: input.kind,
+      userText: input.userText,
+      passages: [],
+      hasInputPassages,
+      streamedAnswer: "",
+      isStreaming: true
+    });
     if (isEsvTranslation(input.translation)) {
       setTurns((current) =>
         current.map((turn) => ({
@@ -220,85 +309,102 @@ export function useStudySession() {
         }))
       );
     }
-    if (input.passages.length > 0) {
-      setPendingTurn({
-        id: pendingId,
-        kind: input.kind,
-        userText: input.userText,
-        passages: []
-      });
+    if (hasInputPassages) {
       void loadPendingPassages({
         pendingId,
         references: input.passages,
-        translation: input.translation
+        translation: input.translation,
+        signal: preview.signal
       }).catch(() => undefined);
     }
 
     setError(null);
-    setIsLoading(true);
-
-    const studyResponse = await fetch("/api/study", {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        "x-source-route": "/study"
-      },
-      body: JSON.stringify({
-        translation: input.translation,
-        passage: input.passages[0],
-        passages: input.passages,
-        prompt: input.prompt,
-        history: buildHistory(turns),
-        threadId: activeThreadId ?? undefined,
-        kind: input.kind,
-        userText: input.userText
-      })
-    });
-
-    const studyData = (await parseJsonSafe(studyResponse)) as
-      | (StudyResponsePayload & { error?: undefined })
-      | { error: string };
-
-    if (!studyResponse.ok || "error" in studyData) {
-      const message = studyData.error ?? "Unable to generate recommendations.";
-      setError(`Study request failed (${studyResponse.status}): ${message}`);
-      setPendingTurn((current) =>
-        current && current.id === pendingId ? null : current
-      );
-      setIsLoading(false);
-      return false;
+    function updatePendingTurn(update: (current: PendingStudyTurn) => PendingStudyTurn) {
+      setPendingTurn((current) => current?.id === pendingId ? update(current) : current);
     }
 
-    const turnId = `${Date.now()}-${turns.length}`;
-    setTurns((current) => [
-      ...current.map((turn) => ({
-        ...turn,
-        response: hideEsvQuotations(turn.response)
-      })),
-      {
-        id: turnId,
-        kind: input.kind,
-        userText: input.userText,
-        response: studyData
-      }
-    ]);
-
-    if (studyData.thread) {
-      upsertThread({
-        id: studyData.thread.id,
-        title: studyData.thread.title ?? "Untitled Study",
-        translation: input.translation,
-        archivedAt: studyData.thread.archivedAt,
-        updatedAt: studyData.thread.updatedAt
+    try {
+      const studyResponse = await fetch("/api/study", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Accept: "text/event-stream, application/json",
+          "x-source-route": "/study"
+        },
+        signal: request.signal,
+        body: JSON.stringify({
+          translation: input.translation,
+          passage: input.passages[0],
+          passages: input.passages,
+          prompt: input.prompt,
+          history: buildHistory(turns),
+          threadId: activeThreadId ?? undefined,
+          kind: input.kind,
+          userText: input.userText,
+          stream: true
+        })
       });
-      setActiveThreadId(studyData.thread.id);
-    }
 
-    setPendingTurn((current) =>
-      current && current.id === pendingId ? null : current
-    );
-    setIsLoading(false);
-    return true;
+      let studyData: StudyResponsePayload;
+      if (studyResponse.ok && studyResponse.headers.get("content-type")?.includes("text/event-stream")) {
+        studyData = await readStudyStream(studyResponse, {
+          onMeta(meta) {
+            preview.abort();
+            updatePendingTurn((current) => ({
+              ...current,
+              passages: meta.passages ?? current.passages,
+              relatedNeighborhoods: meta.relatedNeighborhoods
+            }));
+          },
+          onDelta(text) {
+            updatePendingTurn((current) => ({ ...current, streamedAnswer: current.streamedAnswer + text }));
+          }
+        });
+      } else {
+        const data = (await studyResponse.json()) as
+          | (StudyResponsePayload & { error?: undefined })
+          | { error: string };
+        if (!studyResponse.ok || "error" in data) {
+          throw new StudyRequestError(studyResponse.status, data.error ?? "Unable to generate recommendations.");
+        }
+        studyData = data;
+      }
+
+      if (activeRequest.current !== request) return null;
+      if (request.signal.aborted) return false;
+      if (typeof studyData?.answer !== "string" || !Array.isArray(studyData.recommendations)) {
+        throw new Error("Invalid study response payload.");
+      }
+
+      setTurns((current) => [
+        ...current.map((turn) => ({ ...turn, response: hideEsvQuotations(turn.response) })),
+        { id: pendingId, kind: input.kind, userText: input.userText, response: studyData }
+      ]);
+
+      if (studyData.thread) {
+        upsertThread({
+          id: studyData.thread.id,
+          title: studyData.thread.title ?? "Untitled Study",
+          translation: input.translation,
+          archivedAt: studyData.thread.archivedAt,
+          updatedAt: studyData.thread.updatedAt
+        });
+        setActiveThreadId(studyData.thread.id);
+      }
+      return true;
+    } catch (failure) {
+      if (activeRequest.current !== request) return null;
+      if (!request.signal.aborted) {
+        setError(failure instanceof StudyRequestError ? failure.message : "Unable to complete the study request. Please try again.");
+      }
+      return false;
+    } finally {
+      preview.abort();
+      if (activeRequest.current === request) {
+        activeRequest.current = null;
+        setPendingTurn(null);
+      }
+    }
   }
 
   async function submitPrompt(input: SubmitPromptInput) {
@@ -369,6 +475,7 @@ export function useStudySession() {
     renameThread,
     startNewThread,
     submitPrompt,
-    selectRecommendation
+    selectRecommendation,
+    cancelPendingStudy
   };
 }

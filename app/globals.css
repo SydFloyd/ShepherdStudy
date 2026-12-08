@@ -1192,6 +1192,10 @@ button:disabled {
   min-width: 0;
 }
 
+.studyPendingTurn {
+  scroll-margin-top: 80px;
+}
+
 .studyUserBubble p {
   margin: 0;
   overflow-wrap: anywhere;
@@ -2537,6 +2541,41 @@ button:disabled {
   overflow-wrap: anywhere;
 }
 
+.studyAssistantHeader {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+
+.studyAssistantHeader h2 {
+  margin: 0;
+}
+
+.studyStopButton {
+  padding: 4px 10px;
+  font-size: 0.85rem;
+}
+
+.studyStreamingStatus {
+  margin: 0 0 8px;
+  font-size: 0.85rem;
+}
+
+.studyStreamingCursor {
+  display: inline-block;
+  height: 0.95em;
+  margin-inline-start: 0.2em;
+  border-inline-start: 2px solid var(--muted);
+  vertical-align: -0.08em;
+  animation: studyCursorBlink 1.2s step-end infinite;
+}
+
+@keyframes studyCursorBlink {
+  50% { opacity: 0.25; }
+}
+
 .studyAssistantText {
   margin: 0;
   white-space: pre-wrap;
@@ -2655,51 +2694,12 @@ button:disabled {
   animation: spin 0.85s linear infinite;
 }
 
-.skeletonBlock {
-  display: grid;
-  gap: 8px;
-}
-
-.skeletonRecoCard {
-  display: grid;
-  gap: 8px;
-}
-
-.skeletonLine {
-  height: 10px;
-  border-radius: 6px;
-  background: linear-gradient(90deg, var(--surface-control) 25%, var(--bg) 50%, var(--surface-control) 75%);
-  background-size: 220% 100%;
-  animation: skeletonShimmer 1.2s ease-in-out infinite;
-}
-
-.skeletonLine.short {
-  width: 34%;
-}
-
-.skeletonLine.medium {
-  width: 66%;
-}
-
-.skeletonLine.long {
-  width: 92%;
-}
-
 @keyframes spin {
   from {
     transform: rotate(0deg);
   }
   to {
     transform: rotate(360deg);
-  }
-}
-
-@keyframes skeletonShimmer {
-  0% {
-    background-position: 100% 0;
-  }
-  100% {
-    background-position: -100% 0;
   }
 }
 
@@ -4290,6 +4290,7 @@ input::placeholder, textarea::placeholder { color: var(--muted); opacity: 1; }
 }
 @media (prefers-reduced-motion: reduce) {
   .readerVerse, .quickJumpResults a { scroll-behavior: auto; transition: none; }
+  .studyStreamingCursor, .studyPendingTurn .loadingSpinner { animation: none; }
 }
 
 @media print {

@@ -23,6 +23,10 @@ export type PendingStudyTurn = {
   kind: "prompt" | "verse";
   userText: string;
   passages: Array<NonNullable<StudyResponsePayload["passage"]>>;
+  hasInputPassages: boolean;
+  streamedAnswer: string;
+  isStreaming: boolean;
+  relatedNeighborhoods?: StudyResponsePayload["relatedNeighborhoods"];
 };
 
 export type StudyThreadSummary = {

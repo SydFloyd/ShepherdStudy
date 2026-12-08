@@ -5,6 +5,8 @@ import { isIP } from "node:net";
 import OpenAI from "openai";
 import { z } from "zod";
 
+import { createJsonStringFieldExtractor } from "@/lib/ai-json-stream";
+
 export type AiProvider = "openrouter-zdr" | "local" | "openai-compatible" | "openai";
 type JsonMode = "auto" | "json_object" | "prompt_only";
 
@@ -154,11 +156,13 @@ function rejectsJsonMode(error: unknown): boolean {
     /unsupported|not supported|does not support|not support|unknown|unrecognized|not allowed|unexpected|not permitted/i.test(message);
 }
 
-export async function createAiJsonCompletion<S extends z.ZodTypeAny>(input: {
+type JsonCompletionInput<S extends z.ZodTypeAny> = {
   model: string;
   messages: OpenAI.Chat.Completions.ChatCompletionMessageParam[];
   schema: S;
-}): Promise<z.output<S>> {
+};
+
+function prepareJsonCompletion(input: Pick<JsonCompletionInput<z.ZodTypeAny>, "model" | "messages">) {
   const config = getConfig();
   if (!config.apiKey) throw new Error("AI study service API key is not configured. Set AI_API_KEY (or OPENAI_API_KEY for legacy configuration).");
   const client = new OpenAI({
@@ -180,18 +184,64 @@ export async function createAiJsonCompletion<S extends z.ZodTypeAny>(input: {
     ],
     ...(config.enforceOpenRouterZdr ? { provider: { data_collection: "deny", zdr: true } } : {})
   };
-  let completion;
+  return { client, request, jsonMode: config.jsonMode };
+}
+
+async function withJsonMode<T>(
+  jsonMode: JsonMode,
+  complete: (format: { response_format?: { type: "json_object" } }) => Promise<T>,
+  canFallback?: () => boolean
+): Promise<T> {
   try {
-    completion = await client.chat.completions.create({
-      ...request,
-      ...(config.jsonMode !== "prompt_only" ? { response_format: { type: "json_object" as const } } : {})
-    });
+    return await complete(jsonMode === "prompt_only" ? {} : { response_format: { type: "json_object" } });
   } catch (error) {
-    if (config.jsonMode !== "auto" || !rejectsJsonMode(error)) throw error;
+    if (jsonMode !== "auto" || !rejectsJsonMode(error) || canFallback?.() === false) throw error;
     // Same provider, model and privacy constraints; only response_format changes.
-    completion = await client.chat.completions.create(request);
+    return complete({});
   }
+}
+
+export async function createAiJsonCompletion<S extends z.ZodTypeAny>(
+  input: JsonCompletionInput<S>
+): Promise<z.output<S>> {
+  const { client, request, jsonMode } = prepareJsonCompletion(input);
+  const completion = await withJsonMode(jsonMode, (format) =>
+    client.chat.completions.create({ ...request, ...format })
+  );
   const content = completion.choices[0]?.message?.content;
   if (!content) throw new Error("AI study service returned an empty response.");
   return input.schema.parse(extractJsonObject(content));
+}
+
+export async function createAiJsonStreamCompletion<S extends z.ZodTypeAny>(
+  input: JsonCompletionInput<S> & {
+    streamField?: string;
+    onFieldDelta?: (delta: string) => void;
+    signal?: AbortSignal;
+  }
+): Promise<z.output<S>> {
+  const { client, request, jsonMode } = prepareJsonCompletion(input);
+  const extractor = input.streamField !== undefined && input.onFieldDelta
+    ? createJsonStringFieldExtractor(input.streamField)
+    : null;
+  let fullContent = "";
+
+  // Retry a rejected format only before any model output has arrived.
+  await withJsonMode(jsonMode, async (format) => {
+    input.signal?.throwIfAborted();
+    const stream = await client.chat.completions.create({ ...request, ...format, stream: true }, { signal: input.signal });
+
+    for await (const chunk of stream) {
+      input.signal?.throwIfAborted();
+      const content = chunk.choices?.[0]?.delta?.content;
+      if (!content) continue;
+      fullContent += content;
+      const text = extractor?.push(content);
+      if (text) input.onFieldDelta?.(text);
+    }
+  }, () => !fullContent && !input.signal?.aborted);
+
+  // The SDK can end its iterator normally when the transport is aborted.
+  input.signal?.throwIfAborted();
+  return input.schema.parse(extractJsonObject(fullContent));
 }

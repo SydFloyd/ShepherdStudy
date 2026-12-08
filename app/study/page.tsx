@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 
 import { TranslationPicker } from "@/components/translation-picker";
@@ -9,7 +9,7 @@ import { BibleTranslationId, bibleTranslationIdSchema, DEFAULT_BIBLE_TRANSLATION
 import { parseScriptureReference } from "@/lib/scripture";
 import { StudyAssistantPanel } from "@/components/study/study-assistant-panel";
 import { StudyPassagePanel } from "@/components/study/study-passage-panel";
-import { StudyRecommendations } from "@/components/study/study-recommendations";
+import { StudyRecommendations, StudyRelatedNeighborhoods } from "@/components/study/study-recommendations";
 import { StudyThreadPanel } from "@/components/study/study-thread-panel";
 import { useAuthStatus } from "@/hooks/use-auth-status";
 import { useStudySession } from "@/hooks/use-study-session";
@@ -51,11 +51,20 @@ export default function StudyPage() {
     renameThread,
     startNewThread,
     submitPrompt,
-    selectRecommendation
+    selectRecommendation,
+    cancelPendingStudy
   } = useStudySession();
   const composerFormRef = useRef<HTMLFormElement | null>(null);
+  const pendingTurnRef = useRef<HTMLElement | null>(null);
+  const pendingTurnId = pendingTurn?.id;
 
-  function resetStudyView() {
+  useEffect(() => {
+    if (!pendingTurnId) return;
+    const reduceMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    pendingTurnRef.current?.scrollIntoView({ behavior: reduceMotion ? "auto" : "smooth", block: "start" });
+  }, [pendingTurnId]);
+
+  const resetStudyView = useCallback(() => {
     setEntryInput("");
     setPreviewSelection(null);
     setPreviewData(null);
@@ -63,7 +72,7 @@ export default function StudyPage() {
     setPreviewPrompt("");
     startNewThread();
     window.scrollTo({ top: 0, behavior: "auto" });
-  }
+  }, [startNewThread]);
 
   useEffect(() => {
     if (typeof window === "undefined") {
@@ -82,7 +91,7 @@ export default function StudyPage() {
     }
     resetStudyView();
     router.replace("/study", { scroll: false });
-  }, [router, startNewThread]);
+  }, [router, resetStudyView]);
 
   useEffect(() => {
     if (typeof window === "undefined") {
@@ -97,7 +106,7 @@ export default function StudyPage() {
     return () => {
       window.removeEventListener("study:new", onNewStudyEvent);
     };
-  }, [startNewThread]);
+  }, [resetStudyView]);
 
   useEffect(() => {
     if (sessionStatus === "authenticated") {
@@ -213,7 +222,7 @@ export default function StudyPage() {
       entryInput: submittedEntry
     });
 
-    if (!ok) {
+    if (ok === false) {
       setEntryInput(submittedEntry);
     }
   }
@@ -228,7 +237,7 @@ export default function StudyPage() {
     if (selectedTranslation !== translation) {
       setTranslation(selectedTranslation);
     }
-    await selectRecommendation({
+    return selectRecommendation({
       reference,
       translation: selectedTranslation,
       prompt: promptOverride?.trim() || undefined
@@ -255,11 +264,19 @@ export default function StudyPage() {
     setPreviewSelection(null);
     const question = previewPrompt.trim();
     setPreviewPrompt("");
-    await onRecommendationSelect(
+    const ok = await onRecommendationSelect(
       reference,
       selectedTranslation,
       question || undefined
     );
+    if (ok === false) {
+      if (entryInput.trim()) {
+        setPreviewSelection({ reference, translation: selectedTranslation });
+        setPreviewPrompt(question);
+      } else {
+        setEntryInput(question ? `${reference} ${question}` : reference);
+      }
+    }
   }
 
   const hasStudyContent = turns.length > 0 || Boolean(pendingTurn);
@@ -283,15 +300,7 @@ export default function StudyPage() {
             threads={threads}
             activeThreadId={activeThreadId}
             isLoading={isHistoryLoading}
-            onNewThread={() => {
-              setEntryInput("");
-              setPreviewSelection(null);
-              setPreviewData(null);
-              setPreviewError(null);
-              setPreviewPrompt("");
-              startNewThread();
-              window.scrollTo({ top: 0, behavior: "auto" });
-            }}
+            onNewThread={resetStudyView}
             onSelectThread={async (threadId) => {
               setEntryInput("");
               setPreviewSelection(null);
@@ -393,7 +402,7 @@ export default function StudyPage() {
               );
             })}
             {pendingTurn ? (
-              <section className="studyTurnBlock">
+              <section ref={pendingTurnRef} className="studyTurnBlock studyPendingTurn" id={`study-turn-${pendingTurn.id}`}>
                 <article className="card studyUserBubble">
                   <p className="muted">
                     {pendingTurn.kind === "verse" ? "Verse Selection" : "Prompt"}
@@ -412,48 +421,23 @@ export default function StudyPage() {
                     </div>
                   ) : (
                     <article className="card">
-                      <div className="loadingRow">
+                      <div className="loadingRow" role="status">
                         <span className="loadingSpinner" aria-hidden="true" />
-                        <h2>Loading verse...</h2>
+                        <h2>{pendingTurn.hasInputPassages ? "Loading verse..." : "Finding relevant Scripture…"}</h2>
                       </div>
                     </article>
                   )}
-                  <article className="card assistantPanel">
-                    <div className="loadingRow">
-                      <h2>Assistant</h2>
-                      <span className="loadingSpinner" aria-hidden="true" />
-                    </div>
-                    <div className="skeletonBlock" aria-hidden="true">
-                      <div className="skeletonLine long" />
-                      <div className="skeletonLine" />
-                      <div className="skeletonLine medium" />
-                      <div className="skeletonLine long" />
-                    </div>
-                  </article>
+                  <StudyAssistantPanel
+                    answer={pendingTurn.streamedAnswer}
+                    isStreaming={pendingTurn.isStreaming}
+                    onStop={cancelPendingStudy}
+                  />
                 </section>
-                <article className="card">
-                  <div className="loadingRow">
-                    <h3>Recommended verses</h3>
-                    <span className="loadingSpinner" aria-hidden="true" />
-                  </div>
-                  <div className="list" aria-hidden="true">
-                    <div className="card skeletonRecoCard">
-                      <div className="skeletonLine short" />
-                      <div className="skeletonLine long" />
-                      <div className="skeletonLine medium" />
-                    </div>
-                    <div className="card skeletonRecoCard">
-                      <div className="skeletonLine short" />
-                      <div className="skeletonLine long" />
-                      <div className="skeletonLine medium" />
-                    </div>
-                    <div className="card skeletonRecoCard">
-                      <div className="skeletonLine short" />
-                      <div className="skeletonLine long" />
-                      <div className="skeletonLine medium" />
-                    </div>
-                  </div>
-                </article>
+                {pendingTurn.relatedNeighborhoods?.length ? (
+                  <article className="card">
+                    <StudyRelatedNeighborhoods neighborhoods={pendingTurn.relatedNeighborhoods} />
+                  </article>
+                ) : null}
               </section>
             ) : null}
           </div>
@@ -491,7 +475,7 @@ export default function StudyPage() {
               )}
             </button>
           </div>
-          {error ? <p className="muted">{error}</p> : null}
+          {error ? <p className="formError" role="alert">{error}</p> : null}
         </form>
       </div>
 

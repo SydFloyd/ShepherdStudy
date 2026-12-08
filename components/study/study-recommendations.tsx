@@ -87,6 +87,20 @@ type Props = {
   onPreviewRecommendation?: (reference: string, selectionTranslation?: string) => void;
 };
 
+export function StudyRelatedNeighborhoods({ neighborhoods }: {
+  neighborhoods?: Props["relatedNeighborhoods"];
+}) {
+  if (!neighborhoods?.length) return null;
+  return (
+    <nav className="studyRelatedNeighborhoods" aria-label="Related exploratory neighborhoods">
+      <p className="muted">Explore related neighborhoods · algorithmic discovery aids, not doctrinal authority</p>
+      <ul>{neighborhoods.map((neighborhood) => (
+        <li key={neighborhood.id}><Link href={`/explore?node=${encodeURIComponent(neighborhood.id)}` as Route} prefetch={false}>{neighborhood.label} →</Link></li>
+      ))}</ul>
+    </nav>
+  );
+}
+
 export function StudyRecommendations({
   recommendations,
   relatedNeighborhoods,
@@ -198,14 +212,7 @@ export function StudyRecommendations({
 
   return (
     <article className="card studyRecommendationsCard">
-      {relatedNeighborhoods?.length ? (
-        <nav className="studyRelatedNeighborhoods" aria-label="Related exploratory neighborhoods">
-          <p className="muted">Explore related neighborhoods · algorithmic discovery aids, not doctrinal authority</p>
-          <ul>{relatedNeighborhoods.map((neighborhood) => (
-            <li key={neighborhood.id}><Link href={`/explore?node=${encodeURIComponent(neighborhood.id)}` as Route} prefetch={false}>{neighborhood.label} →</Link></li>
-          ))}</ul>
-        </nav>
-      ) : null}
+      <StudyRelatedNeighborhoods neighborhoods={relatedNeighborhoods} />
       <details
         open={isOpen}
         onToggle={(event) =>

@@ -64,7 +64,8 @@ const inputSchema = z
     translation: bibleTranslationIdSchema.default(DEFAULT_BIBLE_TRANSLATION),
     threadId: z.string().trim().cuid().optional(),
     kind: z.enum(["prompt", "verse"]).optional(),
-    userText: z.string().trim().max(4000).optional().or(z.literal(""))
+    userText: z.string().trim().max(4000).optional().or(z.literal("")),
+    stream: z.boolean().optional().default(false)
   })
   .refine(
     (value) =>
@@ -190,10 +191,37 @@ export async function POST(req: Request) {
     method: req.method
   });
 
+  function getStudyFailure(error: unknown) {
+    if (error instanceof BibleProviderError) {
+      logEvent("warn", "study.scripture_provider_unavailable", {
+        ...requestMeta,
+        provider: error.provider,
+        providerStatus: error.status
+      });
+      const { message, status } = getBibleProviderPublicError(error);
+      return { error: message, status };
+    }
+
+    const aiError = mapAiErrorToResponse(error);
+    if (aiError) {
+      logEvent("warn", "study.ai_upstream_error", {
+        ...requestMeta,
+        upstreamStatus: aiError.status,
+        upstreamCode: aiError.code
+      });
+      return { error: aiError.message, status: aiError.status };
+    }
+
+    captureServerException(error, { route: "/api/study", requestId });
+    logEvent("error", "study.failure", { ...requestMeta, error });
+    return { error: "Unable to generate study recommendations right now.", status: 500 };
+  }
+
   try {
     logEvent("info", "study.start", requestMeta);
     const json = await readJsonBody(req);
     const input = inputSchema.parse(json);
+    const wantsStream = input.stream === true;
     const session = await getServerSession(authOptions);
     const userId = await resolveActiveUserId(session?.user?.id);
     const quotaDecision = await consumeQuota({
@@ -299,260 +327,310 @@ export async function POST(req: Request) {
       );
     }
 
-    let passagesPayload = inputPassages;
-    let passagePayload = passagesPayload[0] ?? null;
-    let providerNotice: string | undefined;
     const esvDisplayBudget = new EsvDisplayBudget();
-    for (const passage of passagesPayload) {
+    for (const passage of inputPassages) {
       await esvDisplayBudget.assert(toEsvDisplaySelection(passage));
     }
 
-    const response = await generateStudyRecommendations({
-      mode,
-      passage: passagesPayload[0]?.reference,
-      passages: passagesPayload.map((item) => item.reference),
-      prompt: effectivePrompt,
-      history: input.history,
-      tier: quotaDecision.tier,
-      groundedCandidates
-    });
+    const completeStudy = async (onAnswerDelta?: (text: string) => void, signal?: AbortSignal) => {
+      let passagesPayload = inputPassages;
+      let passagePayload = passagesPayload[0] ?? null;
+      let providerNotice: string | undefined;
+      const response = await generateStudyRecommendations({
+        mode,
+        passage: passagesPayload[0]?.reference,
+        passages: passagesPayload.map((item) => item.reference),
+        prompt: effectivePrompt,
+        history: input.history,
+        tier: quotaDecision.tier,
+        groundedCandidates,
+        ...(onAnswerDelta ? { onAnswerDelta, signal } : {})
+      });
+      signal?.throwIfAborted();
 
-    if (passagesPayload.length === 0 && response.recommendations.length > 0) {
-      for (const recommendation of response.recommendations) {
-        let anchor;
-        try {
-          anchor = await resolvePassageFromBible({
-            reference: recommendation.reference,
-            translation: selectedTranslation
-          });
-        } catch (error) {
-          if (error instanceof BibleProviderError) {
-            providerNotice ??= getBibleProviderPublicError(error).message;
+      if (passagesPayload.length === 0 && response.recommendations.length > 0) {
+        for (const recommendation of response.recommendations) {
+          signal?.throwIfAborted();
+          let anchor;
+          try {
+            anchor = await resolvePassageFromBible({
+              reference: recommendation.reference,
+              translation: selectedTranslation
+            });
+          } catch (error) {
+            if (error instanceof BibleProviderError) {
+              providerNotice ??= getBibleProviderPublicError(error).message;
+              continue;
+            }
+            throw error;
+          }
+          if (!anchor.ok) {
             continue;
           }
-          throw error;
+
+          const verses = anchor.parsed.verseStart
+            ? anchor.selectedVerses
+            : anchor.chapterVerses.slice(0, 12);
+          await esvDisplayBudget.assert(
+            toEsvDisplaySelection({
+              translation: anchor.source.translation,
+              source: anchor.source,
+              reference: anchor.resolvedReference,
+              verses
+            })
+          );
+
+          passagesPayload = [
+            {
+            origin: "anchor",
+            reference: anchor.resolvedReference,
+            chapterReference: anchor.chapterReference,
+            translation: anchor.source.translation,
+            translationName: anchor.translationName,
+            source: anchor.source,
+            verses,
+            chapterPath: anchor.chapterPath,
+            excerpted: !anchor.parsed.verseStart
+          }
+          ];
+          passagePayload = passagesPayload[0];
+          break;
         }
-        if (!anchor.ok) {
+      }
+
+      signal?.throwIfAborted();
+      const normalizedAnchorReferences = new Set(
+        passagesPayload.map((item) =>
+          item.reference.trim().replace(/\s+/g, " ").toLowerCase()
+        )
+      );
+      const filteredRecommendations = response.recommendations.filter((item) => {
+        if (normalizedAnchorReferences.size === 0) {
+          return true;
+        }
+        const normalizedReference = item.reference
+          .trim()
+          .replace(/\s+/g, " ")
+          .toLowerCase();
+        return !normalizedAnchorReferences.has(normalizedReference);
+      });
+      const recommendations = (await Promise.all(
+        filteredRecommendations.map(async (item) => {
+          const selectionTranslation = getRecommendationTranslation(
+            item.reference,
+            selectedTranslation
+          );
+          let preview;
+          try {
+            preview = await resolvePassageFromBible({
+              reference: item.reference,
+              translation: selectionTranslation
+            });
+          } catch (error) {
+            if (error instanceof BibleProviderError) {
+              providerNotice ??= getBibleProviderPublicError(error).message;
+              return {
+                reference: item.reference,
+                translation: selectedVersion.value,
+                translationName: selectedVersion.title,
+                source: {
+                  translation: selectedVersion.value,
+                  provider: selectedVersion.provider,
+                  providerId: selectedVersion.providerId,
+                  title: selectedVersion.title,
+                  vernacularTitle: selectedVersion.vernacularTitle,
+                  languageName: selectedVersion.languageName,
+                  languageIso: selectedVersion.languageIso,
+                  script: selectedVersion.script,
+                  direction: selectedVersion.direction,
+                  year: selectedVersion.year,
+                  copyright: selectedVersion.copyright
+                }
+              };
+            }
+            throw error;
+          }
+
+          if (!preview.ok) {
+            return null;
+          }
+
+          const previewText =
+            preview.selectedVerses[0]?.text ?? preview.chapterVerses[0]?.text ?? "";
+
+          return {
+            reference: preview.resolvedReference,
+            preview: previewText,
+            translation: preview.source.translation,
+            translationName: preview.translationName,
+            source: preview.source
+          };
+        })
+      )).filter((item) => item !== null) as StudyRecommendation[];
+
+      for (const recommendation of recommendations) {
+        if (!recommendation.preview) {
           continue;
         }
-
-        const verses = anchor.parsed.verseStart
-          ? anchor.selectedVerses
-          : anchor.chapterVerses.slice(0, 12);
-        await esvDisplayBudget.assert(
+        const parsedRecommendation = parseScriptureReference(
+          recommendation.reference
+        );
+        const allowed = await esvDisplayBudget.reserve(
           toEsvDisplaySelection({
-            translation: anchor.source.translation,
-            source: anchor.source,
-            reference: anchor.resolvedReference,
-            verses
+            translation: recommendation.translation ?? selectedTranslation,
+            source: recommendation.source,
+            reference: recommendation.reference,
+            verses: parsedRecommendation
+              ? [{ verse: parsedRecommendation.verseStart ?? 1 }]
+              : []
           })
         );
-
-        passagesPayload = [
-          {
-          origin: "anchor",
-          reference: anchor.resolvedReference,
-          chapterReference: anchor.chapterReference,
-          translation: anchor.source.translation,
-          translationName: anchor.translationName,
-          source: anchor.source,
-          verses,
-          chapterPath: anchor.chapterPath,
-          excerpted: !anchor.parsed.verseStart
+        if (!allowed) {
+          recommendation.preview = undefined;
+          recommendation.previewRestricted = true;
+          providerNotice ??=
+            "Some ESV previews were hidden to keep this page within Crossway's usage limits.";
         }
-        ];
-        passagePayload = passagesPayload[0];
-        break;
       }
-    }
 
-    const normalizedAnchorReferences = new Set(
-      passagesPayload.map((item) =>
-        item.reference.trim().replace(/\s+/g, " ").toLowerCase()
-      )
-    );
-    const filteredRecommendations = response.recommendations.filter((item) => {
-      if (normalizedAnchorReferences.size === 0) {
-        return true;
-      }
-      const normalizedReference = item.reference
-        .trim()
-        .replace(/\s+/g, " ")
-        .toLowerCase();
-      return !normalizedAnchorReferences.has(normalizedReference);
-    });
-    const recommendations = (await Promise.all(
-      filteredRecommendations.map(async (item) => {
-        const selectionTranslation = getRecommendationTranslation(
-          item.reference,
-          selectedTranslation
-        );
-        let preview;
-        try {
-          preview = await resolvePassageFromBible({
-            reference: item.reference,
-            translation: selectionTranslation
-          });
-        } catch (error) {
-          if (error instanceof BibleProviderError) {
-            providerNotice ??= getBibleProviderPublicError(error).message;
-            return {
-              reference: item.reference,
-              translation: selectedVersion.value,
-              translationName: selectedVersion.title,
-              source: {
-                translation: selectedVersion.value,
-                provider: selectedVersion.provider,
-                providerId: selectedVersion.providerId,
-                title: selectedVersion.title,
-                vernacularTitle: selectedVersion.vernacularTitle,
-                languageName: selectedVersion.languageName,
-                languageIso: selectedVersion.languageIso,
-                script: selectedVersion.script,
-                direction: selectedVersion.direction,
-                year: selectedVersion.year,
-                copyright: selectedVersion.copyright
-              }
-            };
-          }
-          throw error;
-        }
+      const legacyPassagePayload =
+        selectedVersion.provider === "esv" ? null : passagePayload;
 
-        if (!preview.ok) {
-          return null;
-        }
+      let thread: {
+        id: string;
+        title: string;
+        translation: string | null;
+        archivedAt: string | null;
+        updatedAt: string;
+      } | null = null;
 
-        const previewText =
-          preview.selectedVerses[0]?.text ?? preview.chapterVerses[0]?.text ?? "";
-
-        return {
-          reference: preview.resolvedReference,
-          preview: previewText,
-          translation: preview.source.translation,
-          translationName: preview.translationName,
-          source: preview.source
-        };
-      })
-    )).filter((item) => item !== null) as StudyRecommendation[];
-
-    for (const recommendation of recommendations) {
-      if (!recommendation.preview) {
-        continue;
-      }
-      const parsedRecommendation = parseScriptureReference(
-        recommendation.reference
-      );
-      const allowed = await esvDisplayBudget.reserve(
-        toEsvDisplaySelection({
-          translation: recommendation.translation ?? selectedTranslation,
-          source: recommendation.source,
-          reference: recommendation.reference,
-          verses: parsedRecommendation
-            ? [{ verse: parsedRecommendation.verseStart ?? 1 }]
-            : []
-        })
-      );
-      if (!allowed) {
-        recommendation.preview = undefined;
-        recommendation.previewRestricted = true;
-        providerNotice ??=
-          "Some ESV previews were hidden to keep this page within Crossway's usage limits.";
-      }
-    }
-
-    const legacyPassagePayload =
-      selectedVersion.provider === "esv" ? null : passagePayload;
-
-    let thread: {
-      id: string;
-      title: string;
-      translation: string | null;
-      archivedAt: string | null;
-      updatedAt: string;
-    } | null = null;
-
-    if (userId) {
-      const turnKind = input.kind ?? (mode === "passage_only" ? "verse" : "prompt");
-      const selectedReferenceText =
-        passagesPayload.length > 0
-          ? passagesPayload.map((item) => item.reference).join("; ")
-          : normalizedPassages.join("; ");
-      const userText =
-        input.userText?.trim() ||
-        (turnKind === "verse"
-          ? `Selected verse${passagesPayload.length > 1 ? "s" : ""}: ${selectedReferenceText || "Unknown passage"}`
-          : normalizedPrompt || selectedReferenceText || "Study prompt");
-
-      thread = await persistStudyTurn({
-        userId,
-        threadId: input.threadId,
-        kind: turnKind,
-        userText,
-        passage: passagesPayload[0]?.reference ?? normalizedPassages[0],
-        passages:
+      signal?.throwIfAborted();
+      if (userId) {
+        const turnKind = input.kind ?? (mode === "passage_only" ? "verse" : "prompt");
+        const selectedReferenceText =
           passagesPayload.length > 0
-            ? passagesPayload.map((item) => item.reference)
-            : normalizedPassages,
-        translation: selectedTranslation,
-        response: {
-          mode,
-          modeName: modeMeta.modeName,
-          assistantBehaviorName: modeMeta.assistantBehaviorName,
-          answer: response.answer,
-          context: "",
-          relevance: "",
-          recommendations,
-          relatedNeighborhoods,
-          providerNotice,
-          passages: passagesPayload,
-          passage: legacyPassagePayload,
-          saved: true
-        }
-      });
-    }
+            ? passagesPayload.map((item) => item.reference).join("; ")
+            : normalizedPassages.join("; ");
+        const userText =
+          input.userText?.trim() ||
+          (turnKind === "verse"
+            ? `Selected verse${passagesPayload.length > 1 ? "s" : ""}: ${selectedReferenceText || "Unknown passage"}`
+            : normalizedPrompt || selectedReferenceText || "Study prompt");
 
-    const payload = {
-      mode,
-      modeName: modeMeta.modeName,
-      assistantBehaviorName: modeMeta.assistantBehaviorName,
-      answer: response.answer,
-      context: "",
-      relevance: "",
-      recommendations,
-      relatedNeighborhoods,
-      providerNotice,
-      passages: passagesPayload,
-      passage: legacyPassagePayload,
-      quota: quotaDecision,
-      saved: Boolean(thread),
-      thread:
-        thread && {
-          id: thread.id,
-          title: thread.title,
-          archivedAt: thread.archivedAt,
-          updatedAt: thread.updatedAt
-        }
+        thread = await persistStudyTurn({
+          userId,
+          threadId: input.threadId,
+          kind: turnKind,
+          userText,
+          passage: passagesPayload[0]?.reference ?? normalizedPassages[0],
+          passages:
+            passagesPayload.length > 0
+              ? passagesPayload.map((item) => item.reference)
+              : normalizedPassages,
+          translation: selectedTranslation,
+          response: {
+            mode,
+            modeName: modeMeta.modeName,
+            assistantBehaviorName: modeMeta.assistantBehaviorName,
+            answer: response.answer,
+            context: "",
+            relevance: "",
+            recommendations,
+            relatedNeighborhoods,
+            providerNotice,
+            passages: passagesPayload,
+            passage: legacyPassagePayload,
+            saved: true
+          }
+        });
+      }
+
+      const payload = {
+        mode,
+        modeName: modeMeta.modeName,
+        assistantBehaviorName: modeMeta.assistantBehaviorName,
+        answer: response.answer,
+        context: "",
+        relevance: "",
+        recommendations,
+        relatedNeighborhoods,
+        providerNotice,
+        passages: passagesPayload,
+        passage: legacyPassagePayload,
+        quota: quotaDecision,
+        saved: Boolean(thread),
+        thread:
+          thread && {
+            id: thread.id,
+            title: thread.title,
+            archivedAt: thread.archivedAt,
+            updatedAt: thread.updatedAt
+          }
+      };
+
+      logEvent("info", "study.ok", {
+        ...requestMeta,
+        mode,
+        passages: passagesPayload.length,
+        recommendations: recommendations.length,
+        saved: Boolean(thread)
+      });
+
+      await trackUsageSuccess({
+        request: req,
+        feature: "STUDY",
+        pagePath: "/study",
+        apiRoute: "/api/study",
+        action: "submit",
+        userId,
+        requestId
+      });
+
+      return payload;
     };
 
-    logEvent("info", "study.ok", {
-      ...requestMeta,
-      mode,
-      passages: passagesPayload.length,
-      recommendations: recommendations.length,
-      saved: Boolean(thread)
+    if (!wantsStream) return NextResponse.json(await completeStudy());
+
+    const encoder = new TextEncoder();
+    const cancellation = new AbortController();
+    const signal = AbortSignal.any([req.signal, cancellation.signal]);
+    const body = new ReadableStream<Uint8Array>({
+      async start(controller) {
+        function send(event: string, data: unknown) {
+          if (!signal.aborted) {
+            controller.enqueue(encoder.encode(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`));
+          }
+        }
+
+        try {
+          signal.throwIfAborted();
+          send("meta", {
+            mode,
+            modeName: modeMeta.modeName,
+            assistantBehaviorName: modeMeta.assistantBehaviorName,
+            passages: inputPassages,
+            relatedNeighborhoods
+          });
+          const payload = await completeStudy((text) => send("delta", { text }), signal);
+          send("done", payload);
+        } catch (error) {
+          if (!signal.aborted) send("error", getStudyFailure(error));
+        } finally {
+          if (!cancellation.signal.aborted) controller.close();
+        }
+      },
+      cancel(reason) {
+        cancellation.abort(reason);
+      }
     });
 
-    await trackUsageSuccess({
-      request: req,
-      feature: "STUDY",
-      pagePath: "/study",
-      apiRoute: "/api/study",
-      action: "submit",
-      userId,
-      requestId
+    return new Response(body, {
+      headers: {
+        "Content-Type": "text/event-stream; charset=utf-8",
+        "Cache-Control": "no-cache, no-transform",
+        "X-Accel-Buffering": "no"
+      }
     });
-
-    return NextResponse.json(payload);
   } catch (error) {
     const bodyErrorResponse = requestBodyErrorResponse(error);
     if (bodyErrorResponse) {
@@ -567,36 +645,8 @@ export async function POST(req: Request) {
       );
     }
 
-    if (error instanceof BibleProviderError) {
-      logEvent("warn", "study.scripture_provider_unavailable", {
-        ...requestMeta,
-        provider: error.provider,
-        providerStatus: error.status
-      });
-      return bibleProviderErrorResponse(error);
-    }
-
-    const aiError = mapAiErrorToResponse(error);
-    if (aiError) {
-      logEvent("warn", "study.ai_upstream_error", {
-        ...requestMeta,
-        upstreamStatus: aiError.status,
-        upstreamCode: aiError.code
-      });
-      return NextResponse.json(
-        { error: aiError.message },
-        { status: aiError.status }
-      );
-    }
-
-    captureServerException(error, {
-      route: "/api/study",
-      requestId
-    });
-    logEvent("error", "study.failure", { ...requestMeta, error });
-    return NextResponse.json(
-      { error: "Unable to generate study recommendations right now." },
-      { status: 500 }
-    );
+    const failure = getStudyFailure(error);
+    if (error instanceof BibleProviderError) return bibleProviderErrorResponse(error);
+    return NextResponse.json({ error: failure.error }, { status: failure.status });
   }
 }

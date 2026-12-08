@@ -127,7 +127,7 @@ function WordAnalyticsPageContent() {
       }}>
         <label htmlFor="lexicon-query">Strong&apos;s number, original word, transliteration, or English meaning</label>
         <div className="lexiconSearchRow">
-          <input id="lexicon-query" type="search" maxLength={120} value={draft} onChange={(event) => setDraft(event.target.value)} placeholder="H2617, ἀγάπη, chesed, shepherd, mercy…" />
+          <input id="lexicon-query" type="search" maxLength={120} value={loading ? query : draft} readOnly={loading} onChange={(event) => setDraft(event.target.value)} placeholder="H2617, ἀγάπη, chesed, shepherd, mercy…" />
           <button type="submit" disabled={loading}>{draft.trim() ? "Search" : "Browse lexicon"}</button>
         </div>
         <fieldset className="lexiconLanguages">
@@ -143,7 +143,7 @@ function WordAnalyticsPageContent() {
       </div>
     </article>
 
-    <div role="status" aria-live="polite">{loading ? "Loading the local lexicon and Scripture…" : data ? `${data.query.resolvedStrong}: ${totalOccurrences} word occurrences.` : matches ? `${matches.total} lexicon matches.` : null}</div>
+    <div role="status" aria-live="polite">{loading ? (query ? `Loading lexicon for “${query}”…` : "Loading the local lexicon and Scripture…") : data ? `${data.query.resolvedStrong}: ${totalOccurrences} word occurrences.` : matches ? `${matches.total} lexicon matches.` : null}</div>
     {error ? <div className="card" role="alert"><p>{error}</p><button type="button" onClick={() => setReloadKey((value) => value + 1)}>Try again</button></div> : null}
 
     {matches ? <article className="card" aria-labelledby="lexicon-matches">

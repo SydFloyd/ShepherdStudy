@@ -10,6 +10,7 @@ vi.mock("openai", () => ({
 
 import {
   createAiJsonCompletion,
+  createAiJsonStreamCompletion,
   extractJsonObject,
   getAiPrivacyPosture,
   resolveAiProvider
@@ -33,6 +34,11 @@ const schema = z.object({ answer: z.string() });
 const input = { schema, model: "test-model", messages: [{ role: "user" as const, content: "Study this passage" }] };
 function completion(content = '{"answer":"Read Scripture prayerfully."}') {
   return { choices: [{ message: { content } }] };
+}
+
+async function* streamCompletion(...parts: string[]) {
+  yield { choices: [] };
+  for (const content of parts) yield { choices: [{ delta: { content } }] };
 }
 
 beforeEach(() => {
@@ -286,6 +292,93 @@ describe("JSON completion compatibility", () => {
   });
 });
 
+describe("streaming JSON completion", () => {
+  it("delivers decoded field deltas while retaining OpenRouter's headers, timeout and privacy routing", async () => {
+    vi.stubEnv("AI_PROVIDER", "openrouter-zdr");
+    vi.stubEnv("AI_API_KEY", "router-key");
+    vi.stubEnv("AI_TIMEOUT_MS", "12345");
+    const onFieldDelta = vi.fn();
+    const { signal } = new AbortController();
+    mocks.create.mockResolvedValue((async function* () {
+      yield* streamCompletion('{"nested":{"answer":"hidden"},"answer":"Read ');
+      expect(onFieldDelta).toHaveBeenCalledWith("Read ");
+      yield* streamCompletion('Scripture.\\nPray.","recommendations":[{"reference":"John 3:16"}]}');
+    })());
+
+    await expect(createAiJsonStreamCompletion({ ...input, streamField: "answer", onFieldDelta, signal }))
+      .resolves.toEqual({ answer: "Read Scripture.\nPray." });
+    expect(onFieldDelta.mock.calls).toEqual([["Read "], ["Scripture.\nPray."]]);
+    expect(mocks.create).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+      stream: true,
+      provider: { data_collection: "deny", zdr: true },
+      response_format: { type: "json_object" }
+    }), { signal });
+    expect(mocks.client).toHaveBeenLastCalledWith(expect.objectContaining({
+      baseURL: "https://openrouter.ai/api/v1",
+      timeout: 12345,
+      defaultHeaders: { "HTTP-Referer": "https://shepstudy.com", "X-Title": "ShepherdStudy" }
+    }));
+  });
+
+  it.each(["openrouter-zdr", "local"])("retries %s once in prompt-only mode without changing provider settings", async (provider) => {
+    vi.stubEnv("AI_PROVIDER", provider);
+    vi.stubEnv("AI_API_KEY", "provider-key");
+    mocks.create.mockRejectedValueOnce({ status: 400, message: "response_format is not supported" })
+      .mockResolvedValueOnce(streamCompletion('```json\n{"answer":"Read prayerfully."}\n```'));
+    const onFieldDelta = vi.fn();
+    const { signal } = new AbortController();
+
+    await expect(createAiJsonStreamCompletion({ ...input, streamField: "answer", onFieldDelta, signal }))
+      .resolves.toEqual({ answer: "Read prayerfully." });
+    expect(onFieldDelta).toHaveBeenCalledExactlyOnceWith("Read prayerfully.");
+    expect(mocks.create).toHaveBeenCalledTimes(2);
+    const [{ response_format, ...request }] = mocks.create.mock.calls[0];
+    expect(response_format).toEqual({ type: "json_object" });
+    expect(mocks.create.mock.calls[1]).toEqual([request, { signal }]);
+    expect(request.stream).toBe(true);
+    expect(request.provider).toEqual(provider === "openrouter-zdr" ? { data_collection: "deny", zdr: true } : undefined);
+  });
+
+  it("aborts ongoing generation even if the SDK ends its iterator normally", async () => {
+    vi.stubEnv("OPENAI_API_KEY", "legacy-key");
+    const controller = new AbortController();
+    const onFieldDelta = vi.fn(() => controller.abort());
+    mocks.create.mockResolvedValue((async function* () {
+      yield* streamCompletion('{"answer":"First part');
+      if (!controller.signal.aborted) yield* streamCompletion(' last part"}');
+    })());
+
+    await expect(createAiJsonStreamCompletion({ ...input, streamField: "answer", onFieldDelta, signal: controller.signal }))
+      .rejects.toMatchObject({ name: "AbortError" });
+    expect(onFieldDelta).toHaveBeenCalledExactlyOnceWith("First part");
+    expect(mocks.create).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ stream: true }), { signal: controller.signal });
+
+    mocks.create.mockClear();
+    await expect(createAiJsonStreamCompletion({ ...input, signal: controller.signal })).rejects.toMatchObject({ name: "AbortError" });
+    expect(mocks.create).not.toHaveBeenCalled();
+  });
+
+  it("never retries the generation after receiving streamed content", async () => {
+    vi.stubEnv("OPENAI_API_KEY", "legacy-key");
+    const error = { status: 400, message: "response_format is not supported" };
+    mocks.create.mockResolvedValue((async function* () {
+      yield* streamCompletion('{"answer":"Partial answer');
+      throw error;
+    })());
+    const onFieldDelta = vi.fn();
+    await expect(createAiJsonStreamCompletion({ ...input, streamField: "answer", onFieldDelta })).rejects.toEqual(error);
+    expect(onFieldDelta).toHaveBeenCalledExactlyOnceWith("Partial answer");
+    expect(mocks.create).toHaveBeenCalledOnce();
+  });
+
+  it("validates the completed object without retrying an invalid stream", async () => {
+    vi.stubEnv("OPENAI_API_KEY", "legacy-key");
+    mocks.create.mockResolvedValue(streamCompletion('{"answer":', '3}'));
+    await expect(createAiJsonStreamCompletion(input)).rejects.toBeInstanceOf(z.ZodError);
+    expect(mocks.create).toHaveBeenCalledOnce();
+  });
+});
+
 describe("privacy posture", () => {
   it("returns only non-secret metadata", () => {
     vi.stubEnv("AI_PROVIDER", "local");
@@ -332,6 +425,21 @@ describe("AI caller regression coverage", () => {
     expect(request.model).toBe("homelab-paid");
     expect(request.messages).toContainEqual({ role: "assistant", content: "Return to Scripture." });
     expect(request.messages.at(-1).content).toContain("How can I trust God?");
+  });
+
+  it("applies the same cleanup and canonical deduplication after streaming a study answer", async () => {
+    mocks.create.mockResolvedValue(streamCompletion(
+      '{"answer":"Read prayerfully.',
+      '\\nRecommendations:\\nPsalm 23:1","recommendations":[{"reference":"Psalms 23:1"},',
+      '{"reference":"John 3:16"},{"reference":"Romans 8:1"}]}'
+    ));
+    const onAnswerDelta = vi.fn();
+    const result = await generateStudyRecommendations({ mode: "prompt_only", prompt: "How can I trust God?", onAnswerDelta });
+    expect(onAnswerDelta).toHaveBeenNthCalledWith(1, "Read prayerfully.");
+    expect(result).toEqual({ answer: "Read prayerfully.", recommendations: [
+      { reference: "Psalms 23:1" }, { reference: "John 3:16" }, { reference: "Romans 8:1" }
+    ] });
+    expect(mocks.create).toHaveBeenCalledOnce();
   });
 
   it("sends only saved references and translation for memorization inference", async () => {

@@ -251,7 +251,8 @@ export default function WordLensPage() {
   const [mode, setMode] = useState<WordLensMode>("ai");
   const [data, setData] = useState<WordLensResponse | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [isLoading, setIsLoading] = useState(false);
+  const [loadingReference, setLoadingReference] = useState<string | null>(null);
+  const isLoading = loadingReference !== null;
   const [expandedRows, setExpandedRows] = useState<Record<number, boolean>>({});
   const [hoveredWordPosition, setHoveredWordPosition] = useState<number | null>(
     null
@@ -277,7 +278,7 @@ export default function WordLensPage() {
     resetPeek();
     const controller = new AbortController();
     lensRequest.current = controller;
-    setIsLoading(true);
+    setLoadingReference(reference);
     setMode(nextMode);
     setReferenceInput(reference);
     setTranslation(nextTranslation);
@@ -324,7 +325,7 @@ export default function WordLensPage() {
       setData(null);
       setError("Unable to load word lens.");
     } finally {
-      if (!controller.signal.aborted) { lensRequest.current = null; setIsLoading(false); }
+      if (!controller.signal.aborted) { lensRequest.current = null; setLoadingReference(null); }
     }
   }, [resetPeek]);
 
@@ -393,7 +394,7 @@ export default function WordLensPage() {
 
     const controller = new AbortController();
     lensRequest.current = controller;
-    setIsLoading(true);
+    setLoadingReference(data.reference);
     setError(null);
     try {
       const response = await fetch("/api/word-lens/map", {
@@ -465,7 +466,7 @@ export default function WordLensPage() {
       if (controller.signal.aborted) return;
       setError("Unable to update translation.");
     } finally {
-      if (!controller.signal.aborted) { lensRequest.current = null; setIsLoading(false); }
+      if (!controller.signal.aborted) { lensRequest.current = null; setLoadingReference(null); }
     }
   }
 
@@ -496,7 +497,8 @@ export default function WordLensPage() {
           <form className="wordLensSearchForm" onSubmit={onSubmit}>
             <input
               aria-label="Verse reference"
-              value={referenceInput}
+              value={loadingReference ?? referenceInput}
+              readOnly={isLoading}
               onChange={(event) => setReferenceInput(event.target.value)}
               placeholder="Genesis 1:1"
             />
@@ -505,6 +507,7 @@ export default function WordLensPage() {
             </button>
           </form>
         </div>
+        {loadingReference ? <p className="muted" role="status">Loading interlinear for “{loadingReference}”…</p> : null}
         <div className="wordLensJumpRow">
           <VerseJump location={jumpLocation} disabled={isLoading} onChange={setJumpLocation}
             onJump={(reference) => void fetchLens(reference, translation, mode)} />
