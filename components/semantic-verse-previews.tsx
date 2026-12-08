@@ -8,7 +8,7 @@ import { ScriptureAttribution } from "@/components/scripture-attribution";
 import { SEMANTIC_DISCOVERY_NOTE } from "@/lib/semantic-contract";
 import type { LeafVersesResponse, RelatedVersesResponse, SemanticPreview } from "@/lib/semantic-contract";
 
-function usePreviews<T>(url: string, enabled = true) {
+export function usePreviews<T>(url: string, enabled = true) {
   const [data, setData] = useState<T | null>(null);
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);

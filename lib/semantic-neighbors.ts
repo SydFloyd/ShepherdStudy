@@ -23,8 +23,29 @@ export function canonicalKey(book: string, chapter: number, verse: number): stri
   return `${book.trim().toLowerCase()}|${chapter}|${verse}`;
 }
 
+let verseIndex: { meta: VerseMeta; byReference: ReadonlyMap<string, number> } | undefined;
+
+export function getSemanticVerseIndex() {
+  if (verseIndex) return verseIndex;
+  const meta = JSON.parse(readFileSync(path.join(process.cwd(), "data/semantic/verse-meta.json"), "utf8")) as VerseMeta;
+  if (meta.schemaVersion !== 1 || meta.verseCount !== 31_098 || meta.verses.length !== meta.verseCount ||
+      JSON.stringify(meta.books) !== JSON.stringify(BIBLE_BOOKS.map((book) => book.name))) {
+    throw new Error("Invalid semantic verse metadata.");
+  }
+  const byReference = new Map<string, number>();
+  meta.verses.forEach(([bookIndex, chapter, verse], index) => {
+    const book = meta.books[bookIndex];
+    if (!book || !Number.isInteger(chapter) || chapter < 1 || !Number.isInteger(verse) || verse < 1) {
+      throw new Error("Invalid semantic verse metadata.");
+    }
+    byReference.set(canonicalKey(book, chapter, verse), index);
+  });
+  if (byReference.size !== meta.verseCount) throw new Error("Duplicate semantic verse metadata.");
+  return verseIndex = { meta, byReference };
+}
+
 let cached: {
-  buffer: Buffer; meta: VerseMeta; byReference: Map<string, number>; members: Map<string, number[]>;
+  buffer: Buffer; meta: VerseMeta; byReference: ReadonlyMap<string, number>; members: Map<string, number[]>;
   paths: Map<string, VerseSemanticProfile["neighborhoodPath"]>; map: KnowledgeTreeMapData;
 } | undefined;
 
@@ -32,24 +53,20 @@ function load() {
   if (cached) return cached;
   // Literal paths are intentional: Next's file tracing includes only these small assets.
   const buffer = readFileSync(path.join(process.cwd(), "data/semantic/neighbors.bin"));
-  const meta = JSON.parse(readFileSync(path.join(process.cwd(), "data/semantic/verse-meta.json"), "utf8")) as VerseMeta;
+  const { meta, byReference } = getSemanticVerseIndex();
   const coordinates = JSON.parse(readFileSync(path.join(process.cwd(), "data/semantic/tree-coords.json"), "utf8")) as Coordinates;
   if (buffer.toString("ascii", 0, 4) !== "SSNB" || buffer.readUInt16LE(4) !== 1 || buffer.readUInt16LE(6) !== 10 ||
       buffer.readUInt32LE(8) !== 31_098 || buffer.readUInt32LE(12) !== 0 || buffer.length !== HEADER_SIZE + 31_098 * RECORD_SIZE ||
-      meta.schemaVersion !== 1 || meta.modelId !== "gemma2" || meta.verseCount !== 31_098 || meta.k !== 10 || meta.verses.length !== meta.verseCount ||
-      meta.leafIds.length !== 279 || new Set(meta.leafIds).size !== 279 || JSON.stringify(meta.books) !== JSON.stringify(BIBLE_BOOKS.map((book) => book.name)) ||
+      meta.modelId !== "gemma2" || meta.k !== 10 || meta.leafIds.length !== 279 || new Set(meta.leafIds).size !== 279 ||
       coordinates.schemaVersion !== 1 || coordinates.modelId !== "gemma2" || coordinates.nodes.length !== 363) {
     throw new Error("Invalid semantic discovery assets.");
   }
-  const byReference = new Map<string, number>();
   const members = new Map(meta.leafIds.map((id) => [id, [] as number[]]));
-  meta.verses.forEach(([book, chapter, verse], index) => {
+  for (let index = 0; index < meta.verseCount; index += 1) {
     const leafId = meta.leafIds[buffer.readUInt16LE(HEADER_SIZE + index * RECORD_SIZE)];
-    if (!meta.books[book] || !Number.isInteger(chapter) || chapter < 1 || !Number.isInteger(verse) || verse < 1 || !leafId) throw new Error("Invalid semantic verse metadata.");
-    byReference.set(canonicalKey(meta.books[book], chapter, verse), index);
+    if (!leafId) throw new Error("Invalid semantic verse metadata.");
     members.get(leafId)!.push(index);
-  });
-  if (byReference.size !== meta.verseCount) throw new Error("Duplicate semantic verse metadata.");
+  }
   // The source rows are lexicographic OSIS order; browse in canonical reading order.
   for (const indices of members.values()) indices.sort((a, b) => {
     const left = meta.verses[a], right = meta.verses[b];

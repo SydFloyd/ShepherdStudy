@@ -1,5 +1,7 @@
 import Link from "next/link";
 
+import { CROSS_REFERENCE_ATTRIBUTION } from "@/lib/cross-references-contract";
+
 export default function InfoPage() {
   return (
     <section className="grid infoPageGrid">
@@ -89,6 +91,12 @@ export default function InfoPage() {
             License: CC BY-SA 4.0
           </li>
         </ul>
+        <p>
+          Classic cross-references draw primarily from the <cite>Treasury of Scripture Knowledge</cite>.
+          ShepherdStudy keeps up to 20 positive-vote references per verse, ranked by votes.{" "}
+          <a href={CROSS_REFERENCE_ATTRIBUTION.url}>OpenBible.info Cross-References</a>
+          {" · "}<a href="https://creativecommons.org/licenses/by/4.0/">CC-BY 4.0</a>
+        </p>
         <p>
           ESV Scripture text is retrieved on demand from Crossway&apos;s official
           service and kept only in a small, expiring shared cache. All

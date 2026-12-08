@@ -1,4 +1,7 @@
+import path from "node:path";
 import { defineConfig } from "@playwright/test";
+
+const scriptureFixture = path.resolve(__dirname, "tests/e2e/fixtures/local-scripture.cjs");
 
 export default defineConfig({
   testDir: "./tests/e2e",
@@ -9,6 +12,7 @@ export default defineConfig({
   },
   webServer: {
     command: "npm run dev",
+    env: { NODE_OPTIONS: `${process.env.NODE_OPTIONS ?? ""} --require=${JSON.stringify(scriptureFixture)}`.trim() },
     url: "http://127.0.0.1:3000",
     reuseExistingServer: true,
     timeout: 120_000

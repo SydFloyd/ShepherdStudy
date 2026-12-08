@@ -5,6 +5,7 @@ import type { Route } from "next";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 
+import { CrossReferencePreviews } from "@/components/cross-reference-previews";
 import { PassageVersionSelect } from "@/components/passage-version-select";
 import { ScriptureAttribution } from "@/components/scripture-attribution";
 import { RelatedVersePreviews } from "@/components/semantic-verse-previews";
@@ -50,9 +51,9 @@ type OriginalWords = {
 type Tab = "notes" | "parallel" | "interlinear" | "related";
 const TABS: Array<{ id: Tab; label: string }> = [
   { id: "notes", label: "Notes & Cross-References" },
+  { id: "related", label: "Related" },
   { id: "parallel", label: "Parallel Translations" },
-  { id: "interlinear", label: "Original Words (Interlinear)" },
-  { id: "related", label: "Related" }
+  { id: "interlinear", label: "Original Words (Interlinear)" }
 ];
 
 function compareTranslations(translation: string) {
@@ -243,13 +244,14 @@ function VerseStudyDrawer({ verse, reference, source, onClose, allowRepeatedEsv 
         <section key={item.id} id={`${id}-${item.id}-panel`} role="tabpanel" aria-labelledby={`${id}-${item.id}-tab`}
           hidden={tab !== item.id} tabIndex={0} className="verseDrawerContent">
           {item.id === "notes" ? <>
-            {verse.notes.length ? verse.notes.map((note, index) => (
+            {verse.notes.map((note, index) => (
               <div className="verseDrawerNote" key={index}>
                 <h3>{note.kind === "crossref" ? "Cross-reference" : "Footnote"}{note.caller && note.caller !== "+" ? ` (${note.caller})` : ""}</h3>
                 <p dir="auto"><LinkedNote text={note.text} translation={translation} /></p>
               </div>
-            )) : <p className="muted">This edition has no footnotes or cross-references for this verse. Read the surrounding verses for context.</p>}
-            <ScriptureAttribution source={source} />
+            ))}
+            {verse.notes.length ? <ScriptureAttribution source={source} /> : null}
+            <CrossReferencePreviews key={`${reference}:${translation}`} reference={reference} translation={translation} />
           </> : item.id === "parallel" ? <>
             {parallelLoading ? <p role="status">Loading translations…</p> : null}
             {parallelError ? <div><p role="alert">{parallelError}</p><button type="button" onClick={() => void loadParallel()}>Retry translations</button></div> : null}

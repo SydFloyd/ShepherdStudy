@@ -648,22 +648,27 @@ function getNormalizedBookTail(normalizedBook: string): string {
   return normalizedBook.replace(/^[123]/, "");
 }
 
+const booksByNormalizedName = new Map(CANONICAL_BOOKS.map((book) => [normalizeForMatch(book), book] as const));
+
+function exactBookMatch(normalizedBook: string): string | undefined {
+  return Object.hasOwn(BOOK_ALIASES, normalizedBook)
+    ? BOOK_ALIASES[normalizedBook]
+    : booksByNormalizedName.get(normalizedBook);
+}
+
+export function resolveExactBibleBook(input: string): string | undefined {
+  return exactBookMatch(normalizeForMatch(input));
+}
+
 export function resolveBibleBookCandidates(input: string): string[] {
   const normalizedInput = normalizeForMatch(input);
   if (!normalizedInput) {
     return [];
   }
 
-  const aliasMatch = BOOK_ALIASES[normalizedInput];
-  if (aliasMatch) {
-    return [aliasMatch];
-  }
-
-  const exactMatches = CANONICAL_BOOKS.filter(
-    (book) => normalizeForMatch(book) === normalizedInput
-  );
-  if (exactMatches.length > 0) {
-    return exactMatches;
+  const exactMatch = exactBookMatch(normalizedInput);
+  if (exactMatch) {
+    return [exactMatch];
   }
 
   const noPrefixInput = getNormalizedBookTail(normalizedInput);

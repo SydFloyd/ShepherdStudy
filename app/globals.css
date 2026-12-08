@@ -3613,12 +3613,14 @@ button:disabled {
   background: var(--accent-soft);
 }
 
-.semanticPreview {
+.semanticPreview,
+.crossReferencePreview {
   padding-block: 16px;
   border-top: 1px solid var(--stroke);
 }
 
-.semanticPreview h4 {
+.semanticPreview h4,
+.crossReferencePreview h4 {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
@@ -3626,10 +3628,57 @@ button:disabled {
   margin: 0 0 10px;
 }
 
-.semanticPreview .scriptureText {
+.semanticPreview .scriptureText,
+.crossReferencePreview .scriptureText {
   font-size: 1.05rem;
   line-height: 1.7;
   margin: 0 0 12px;
+}
+
+.scriptureAttribution + .crossReferencePreviews {
+  margin-top: 16px;
+}
+
+.crossReferenceCredit {
+  font-size: 0.82rem;
+  margin: 0 0 12px;
+}
+
+.crossReferenceCredit a,
+.crossReferencePreview a {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.crossReferenceControls {
+  margin-block: 12px;
+}
+
+.crossReferenceControls [role="status"] {
+  display: block;
+  margin-top: 6px;
+}
+
+.crossReferenceList {
+  list-style: none;
+  padding: 0;
+  margin: 0;
+}
+
+.verseStudyDrawer .crossReferencePreview .scriptureActions {
+  margin: 8px 0 0;
+  gap: 6px 14px;
+}
+
+@media (max-width: 480px) {
+  .crossReferencePreview .scriptureActions {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .crossReferencePreview .scriptureActions a {
+    padding-block: 5px;
+  }
 }
 
 .semanticScore {
