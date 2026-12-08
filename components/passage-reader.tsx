@@ -6,13 +6,16 @@ import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 
 import { CrossReferencePreviews } from "@/components/cross-reference-previews";
+import { LexiconPeek, useLexiconPeek } from "@/components/lexicon-peek";
 import { PassageVersionSelect } from "@/components/passage-version-select";
 import { ScriptureAttribution } from "@/components/scripture-attribution";
 import { RelatedVersePreviews } from "@/components/semantic-verse-previews";
 import { useQuickJump } from "@/components/quick-jump-palette";
+import { useReadingBookmarks } from "@/hooks/use-reading-state";
 import { isOldTestamentBook, type BibleSourceInfo } from "@/lib/bible";
-import { BIBLE_BOOKS, getAdjacentChapter, getBibleBook } from "@/lib/bible-books";
+import { BIBLE_BOOKS, getAdjacentChapter, getBibleBook, type BibleBook } from "@/lib/bible-books";
 import { isEditableTarget } from "@/lib/keyboard-navigation";
+import { saveLastRead, toggleBookmark } from "@/lib/reading-bookmarks";
 import { buildPassagePath, tokenizeScriptureReferences } from "@/lib/scripture";
 import type { CompareResponse } from "@/lib/verse-compare-contract";
 import type { WordLensGlossSource } from "@/lib/word-lens-alignment";
@@ -113,8 +116,9 @@ function LinkedNote({ text, translation }: { text: string; translation: string }
   })}</>;
 }
 
-function VerseStudyDrawer({ verse, reference, source, onClose, allowRepeatedEsv }: {
+function VerseStudyDrawer({ verse, reference, book, chapter, source, onClose, allowRepeatedEsv }: {
   verse: ReaderVerse; reference: string; source: BibleSourceInfo; onClose: () => void; allowRepeatedEsv: boolean;
+  book: BibleBook | null; chapter: number;
 }) {
   const [tab, setTab] = useState<Tab>("notes");
   const [relatedOpened, setRelatedOpened] = useState(false);
@@ -124,13 +128,17 @@ function VerseStudyDrawer({ verse, reference, source, onClose, allowRepeatedEsv 
   const [wordsLoading, setWordsLoading] = useState(false);
   const [parallelError, setParallelError] = useState("");
   const [wordsError, setWordsError] = useState("");
-  const [copyStatus, setCopyStatus] = useState("");
+  const [actionStatus, setActionStatus] = useState("");
+  const bookmarks = useReadingBookmarks();
+  const { peek, panelId, close: closePeek, reset: resetPeek, triggerProps } = useLexiconPeek();
   const parallelRequest = useRef<AbortController | null>(null);
   const wordsRequest = useRef<AbortController | null>(null);
   const closeButton = useRef<HTMLButtonElement>(null);
   const tabButtons = useRef<Array<HTMLButtonElement | null>>([]);
   const id = useId();
   const translation = source.translation;
+  const bookmarkReference = book ? `${book.name} ${chapter}:${verse.verse}` : reference;
+  const bookmarked = bookmarks.some((bookmark) => bookmark.reference === bookmarkReference);
   const verseQuery = new URLSearchParams({ ref: reference, translation });
   const interlinearQuery = new URLSearchParams({ ref: reference, translation, mode: "lexical" });
   const compareQuery = new URLSearchParams({ ref: reference, translations: compareTranslations(translation).join(",") });
@@ -195,10 +203,20 @@ function VerseStudyDrawer({ verse, reference, source, onClose, allowRepeatedEsv 
   async function copyVerse() {
     try {
       await navigator.clipboard.writeText(`${reference} (${source.title})\n${verse.text.trim()}\n\n${source.copyright || `Scripture text: ${source.title}.`}`);
-      setCopyStatus("Verse copied with attribution.");
+      setActionStatus("Verse copied with attribution.");
     } catch {
-      setCopyStatus("Copy is unavailable. You can select and copy the verse from the chapter.");
+      setActionStatus("Copy is unavailable. You can select and copy the verse from the chapter.");
     }
+  }
+
+  function bookmarkVerse() {
+    if (!book) return;
+    const saved = toggleBookmark({
+      reference: bookmarkReference, book: book.name, slug: book.slug, chapter, verse: verse.verse,
+      translation, excerpt: verse.text
+    });
+    setActionStatus(saved === null ? "Bookmarks are unavailable in this browser." :
+      saved ? "Bookmark saved on this device." : "Bookmark removed.");
   }
 
   return (
@@ -207,8 +225,13 @@ function VerseStudyDrawer({ verse, reference, source, onClose, allowRepeatedEsv 
         <div><p className="readerEyebrow">Verse study</p><h2 id={`${id}-heading`}>{reference}</h2></div>
         <button type="button" className="secondary" ref={closeButton} onClick={onClose}>Close</button>
       </div>
-      <button type="button" className="secondary verseCopyButton" onClick={() => void copyVerse()}>Copy verse</button>
-      <p role="status" className="muted readerStatus">{copyStatus}</p>
+      <div className="verseDrawerActions">
+        <button type="button" className="secondary verseCopyButton" onClick={() => void copyVerse()}>Copy verse</button>
+        {book ? <button type="button" className="secondary" aria-pressed={bookmarked} onClick={bookmarkVerse}>
+          {bookmarked ? "Bookmarked" : "Bookmark"}
+        </button> : null}
+      </div>
+      <p role="status" className="muted readerStatus">{actionStatus}</p>
       <nav className="scriptureActions" aria-label="Study selected verse">
         <Link prefetch={false} href={`/compare?${compareQuery}`}>Compare</Link>
         <Link prefetch={false} href={`/word-lens?${interlinearQuery}`}>Full Interlinear</Link>
@@ -232,6 +255,7 @@ function VerseStudyDrawer({ verse, reference, source, onClose, allowRepeatedEsv 
             }}
             onClick={() => {
               setTab(item.id);
+              if (item.id !== "interlinear") resetPeek();
               if (item.id === "parallel") void loadParallel();
               if (item.id === "interlinear") void loadWords();
               if (item.id === "related") setRelatedOpened(true);
@@ -288,10 +312,15 @@ function VerseStudyDrawer({ verse, reference, source, onClose, allowRepeatedEsv 
                     <small dir="ltr" className="muted">{row.glossSource === "ai_aligned" ? "AI alignment" : row.glossSource === "lexicon_fallback" ? "Strong’s lexicon" : "Unmapped"}</small>
                     {row.long ? <small dir="ltr">{row.long}</small> : null}
                     {row.strongsDef ? <details dir="ltr"><summary>Definition</summary>{row.strongsDef}</details> : null}
-                    {row.strongNormalized ? <Link dir="ltr" prefetch={false} href={`/word-analytics?strong=${encodeURIComponent(row.strongNormalized)}`}>{row.strongNormalized}</Link> : null}
+                    {row.strongNormalized ? <div dir="ltr" className="strongLinkActions">
+                      <Link prefetch={false} href={`/word-analytics?strong=${encodeURIComponent(row.strongNormalized)}`}>{row.strongNormalized}</Link>
+                      <button type="button" className="secondary lexiconPeekTrigger"
+                        {...triggerProps(row.strongNormalized, `${id}-peek-${row.position}`)}>Peek</button>
+                    </div> : null}
                   </li>
                 ))}
               </ol>
+              {peek ? <LexiconPeek key={peek.trigger.id} id={panelId} strong={peek.strong} onClose={closePeek} /> : null}
               <ScriptureAttribution source={words.originalSource} />
             </> : null}
             <p><Link prefetch={false} href={`/word-lens?${interlinearQuery}`}>Open full interlinear →</Link></p>
@@ -331,6 +360,7 @@ export function PassageReader({ book, chapter, data, parallelData, parallelTrans
     selectedNumber.current = null;
   }, [selectedColumn]);
   const translation = data.source.translation;
+  const canonicalBook = getBibleBook(book);
   const originalTranslation = isOldTestamentBook(book) ? "uhb" : "ugnt";
   const primaryByVerse = useMemo(() => new Map(data.verses.map((verse) => [verse.verse, verse])), [data.verses]);
   const parallelByVerse = useMemo(() => new Map(parallelData?.verses.map((verse) => [verse.verse, verse])), [parallelData]);
@@ -342,6 +372,10 @@ export function PassageReader({ book, chapter, data, parallelData, parallelTrans
     else query.delete("parallel");
     router.push(`${pathname}?${query}` as Route);
   }
+
+  useEffect(() => {
+    if (canonicalBook) saveLastRead({ book: canonicalBook.name, slug: canonicalBook.slug, chapter, translation });
+  }, [canonicalBook, chapter, translation]);
 
   useEffect(() => {
     function onKeyDown(event: KeyboardEvent) {
@@ -464,7 +498,8 @@ export function PassageReader({ book, chapter, data, parallelData, parallelTrans
         <ChapterNavigation book={book} chapter={chapter} translation={translation} parallelTranslation={parallelTranslation} position="bottom" />
       </div>
       {selectedVerse ? <VerseStudyDrawer key={`${selectedVerse.verse}-${selectedColumn}`} verse={selectedVerse}
-        reference={`${book} ${chapter}:${selectedVerse.verse}`} source={selectedColumn === 1 && parallelData ? parallelData.source : data.source} onClose={closeDrawer} allowRepeatedEsv={allowRepeatedEsv} /> : null}
+        reference={`${book} ${chapter}:${selectedVerse.verse}`} book={canonicalBook} chapter={chapter}
+        source={selectedColumn === 1 && parallelData ? parallelData.source : data.source} onClose={closeDrawer} allowRepeatedEsv={allowRepeatedEsv} /> : null}
     </section>
   );
 }

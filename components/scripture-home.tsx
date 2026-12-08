@@ -4,6 +4,7 @@ import Link from "next/link";
 import type { Route } from "next";
 import { useState } from "react";
 
+import { ContinueReading } from "@/components/continue-reading";
 import { ScriptureEntry } from "@/components/scripture-entry";
 import { getScriptureEntryPath } from "@/lib/reader-navigation";
 
@@ -30,6 +31,7 @@ export function ScriptureHome({ initialTranslation }: { initialTranslation: stri
       <section className="card scriptureReadCard" aria-labelledby="home-read">
         <h2 id="home-read"><Link href={`/read?${query}`}>Read Scripture →</Link></h2>
         <p className="muted">Browse all 66 books, or begin with a chapter.</p>
+        <ContinueReading />
         <div className="scriptureStartingChapters">
           {["Genesis 1", "Psalm 23", "John 1", "Romans 8"].map((reference) => (
             <Link key={reference} prefetch={false} href={getScriptureEntryPath(reference, translation)! as Route}>{reference}</Link>

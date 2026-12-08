@@ -1,7 +1,9 @@
 "use client";
 
-import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Fragment, useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 
+import { LexiconPeek, useLexiconPeek } from "@/components/lexicon-peek";
+import { useQuickJump } from "@/components/quick-jump-palette";
 import { ScriptureAttribution } from "@/components/scripture-attribution";
 import { TranslationPicker } from "@/components/translation-picker";
 import {
@@ -11,6 +13,8 @@ import {
   getTranslationLabel,
   DEFAULT_BIBLE_TRANSLATION
 } from "@/lib/bible";
+import { BIBLE_BOOKS, getBibleBook } from "@/lib/bible-books";
+import { isEditableTarget } from "@/lib/keyboard-navigation";
 import { parseJsonSafe } from "@/lib/study-client-utils";
 import { buildPassagePath, parseScriptureReference } from "@/lib/scripture";
 import type { WordLensAlignmentSummary, WordLensGlossSource } from "@/lib/word-lens-alignment";
@@ -62,6 +66,55 @@ type WordLensResponse = {
 };
 
 const DEFAULT_WORD_LENS_REFERENCE = "Genesis 1:1";
+
+type VerseJumpLocation = { slug: string; chapter: number; verse: string };
+
+function verseJumpLocation(reference: string): VerseJumpLocation {
+  const parsed = parseScriptureReference(reference);
+  const book = parsed && getBibleBook(parsed.book);
+  return { slug: book ? book.slug : BIBLE_BOOKS[0].slug, chapter: parsed?.chapter ?? 1, verse: String(parsed?.verseStart ?? 1) };
+}
+
+function VerseJump({ location, disabled, onChange, onJump }: {
+  location: VerseJumpLocation;
+  disabled: boolean;
+  onChange: (location: VerseJumpLocation) => void;
+  onJump: (reference: string) => void;
+}) {
+  const { slug, chapter, verse } = location;
+  const book = BIBLE_BOOKS.find((candidate) => candidate.slug === slug) ?? BIBLE_BOOKS[0];
+  const chapterCount = Math.max(book.chapters, chapter);
+  const id = useId();
+
+  return <form className="wordLensJump" aria-label="Jump to a verse" onSubmit={(event) => {
+    event.preventDefault();
+    const verseNumber = Number(verse);
+    if (Number.isSafeInteger(verseNumber) && verseNumber > 0) {
+      onJump(`${book.name} ${chapter}:${verseNumber}`);
+    }
+  }}>
+    <div className="wordLensJumpField">
+      <label htmlFor={`${id}-book`}>Book</label>
+      <select id={`${id}-book`} value={slug} disabled={disabled} onChange={(event) => onChange({ slug: event.target.value, chapter: 1, verse: "1" })}>
+        {BIBLE_BOOKS.map((candidate) => <option key={candidate.slug} value={candidate.slug}>{candidate.name}</option>)}
+      </select>
+    </div>
+    <div className="wordLensJumpField">
+      <label htmlFor={`${id}-chapter`}>Chapter</label>
+      <select id={`${id}-chapter`} value={chapter} disabled={disabled} onChange={(event) => onChange({ slug, chapter: Number(event.target.value), verse: "1" })}>
+        {Array.from({ length: chapterCount }, (_, index) => index + 1).map((number) =>
+          <option key={number} value={number}>{number}</option>
+        )}
+      </select>
+    </div>
+    <div className="wordLensJumpField">
+      <label htmlFor={`${id}-verse`}>Verse</label>
+      <input id={`${id}-verse`} type="number" inputMode="numeric" min={1} required value={verse} disabled={disabled}
+        onChange={(event) => onChange({ slug, chapter, verse: event.target.value })} />
+    </div>
+    <button type="submit" disabled={disabled}>Go</button>
+  </form>;
+}
 
 function syncWordLensUrl(reference: string, translation: string, mode: WordLensMode) {
   const url = new URL(window.location.href);
@@ -191,6 +244,7 @@ function formatMorphField(
 
 export default function WordLensPage() {
   const [referenceInput, setReferenceInput] = useState("");
+  const [jumpLocation, setJumpLocation] = useState(() => verseJumpLocation(DEFAULT_WORD_LENS_REFERENCE));
   const [translation, setTranslation] = useState<BibleTranslationId>(
     DEFAULT_BIBLE_TRANSLATION
   );
@@ -206,6 +260,8 @@ export default function WordLensPage() {
   const lensRequest = useRef<AbortController | null>(null);
   const [selectedWordPosition, setSelectedWordPosition] = useState<number | null>(null);
   const activeWordPosition = hoveredWordPosition ?? selectedWordPosition;
+  const { isOpen: quickJumpOpen } = useQuickJump();
+  const { peek, panelId, close: closePeek, reset: resetPeek, triggerProps } = useLexiconPeek();
 
   const canSubmit = useMemo(
     () => referenceInput.trim().length > 0 && !isLoading,
@@ -218,6 +274,7 @@ export default function WordLensPage() {
     nextMode: WordLensMode = "ai"
   ) => {
     lensRequest.current?.abort();
+    resetPeek();
     const controller = new AbortController();
     lensRequest.current = controller;
     setIsLoading(true);
@@ -257,6 +314,7 @@ export default function WordLensPage() {
       setData(payload);
       syncWordLensUrl(payload.reference, payload.translation, nextMode);
       setReferenceInput(payload.reference);
+      setJumpLocation(verseJumpLocation(payload.reference));
       setTranslation(payload.translation as BibleTranslationId);
       setExpandedRows({});
       setHoveredWordPosition(null);
@@ -268,7 +326,7 @@ export default function WordLensPage() {
     } finally {
       if (!controller.signal.aborted) { lensRequest.current = null; setIsLoading(false); }
     }
-  }, []);
+  }, [resetPeek]);
 
   useEffect(() => {
     function loadFromUrl() {
@@ -288,6 +346,24 @@ export default function WordLensPage() {
     window.addEventListener("popstate", loadFromUrl);
     return () => window.removeEventListener("popstate", loadFromUrl);
   }, [fetchLens]);
+
+  const stepVerse = useCallback((direction: "previous" | "next") => {
+    const reference = direction === "previous" ? data?.previousReference : data?.nextReference;
+    if (!reference || lensRequest.current) return false;
+    void fetchLens(reference, translation, mode);
+    return true;
+  }, [data?.previousReference, data?.nextReference, fetchLens, translation, mode]);
+
+  useEffect(() => {
+    function onKeyDown(event: KeyboardEvent) {
+      if (event.key !== "[" && event.key !== "]") return;
+      if (event.defaultPrevented || event.isComposing || event.ctrlKey || event.metaKey || event.altKey ||
+        quickJumpOpen || isEditableTarget(event.target) || document.querySelector(".displayMenuPopover")) return;
+      if (stepVerse(event.key === "[" ? "previous" : "next")) event.preventDefault();
+    }
+    document.addEventListener("keydown", onKeyDown);
+    return () => document.removeEventListener("keydown", onKeyDown);
+  }, [quickJumpOpen, stepVerse]);
 
   async function onSubmit(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -429,6 +505,11 @@ export default function WordLensPage() {
             </button>
           </form>
         </div>
+        <div className="wordLensJumpRow">
+          <VerseJump location={jumpLocation} disabled={isLoading} onChange={setJumpLocation}
+            onJump={(reference) => void fetchLens(reference, translation, mode)} />
+          <small className="muted">[ / ] step verses</small>
+        </div>
         <div className="wordLensModeBar" aria-label="Interlinear mode">
           <button type="button" className="secondary" disabled={isLoading && mode === "lexical"} aria-pressed={mode === "lexical"}
             onClick={() => void fetchLens(referenceInput.trim() || DEFAULT_WORD_LENS_REFERENCE, translation, "lexical")}>
@@ -453,24 +534,18 @@ export default function WordLensPage() {
               <button
                 type="button"
                 className="linkButton"
+                aria-keyshortcuts="["
                 disabled={!data.previousReference || isLoading}
-                onClick={() => {
-                  if (data.previousReference) {
-                    void fetchLens(data.previousReference, translation, mode);
-                  }
-                }}
+                onClick={() => stepVerse("previous")}
               >
                 {"<- Prev"}
               </button>
               <button
                 type="button"
                 className="linkButton"
+                aria-keyshortcuts="]"
                 disabled={!data.nextReference || isLoading}
-                onClick={() => {
-                  if (data.nextReference) {
-                    void fetchLens(data.nextReference, translation, mode);
-                  }
-                }}
+                onClick={() => stepVerse("next")}
               >
                 {"Next ->"}
               </button>
@@ -556,33 +631,39 @@ export default function WordLensPage() {
               {data.rows.map((row) => (
                 <li
                   key={row.position}
-                  id={`word-lens-tile-${row.position}`}
                   className={`wordLensTile${activeWordPosition === row.position ? " active" : ""}`}
                   onMouseEnter={() => setHoveredWordPosition(row.position)}
                   onMouseLeave={() => setHoveredWordPosition(null)}
                   onFocus={() => setHoveredWordPosition(row.position)}
                   onBlur={() => setHoveredWordPosition(null)}
                 >
-                  <button
-                    type="button"
-                    className="wordLensTileButton"
-                    onClick={() => selectWord(row.position, true)}
-                    aria-controls={`word-lens-details-${row.position}`}
-                    aria-expanded={Boolean(expandedRows[row.position])}
-                    aria-label={`Word ${row.position}: ${row.original}. Show lexical details`}
+                  <div
+                    id={`word-lens-tile-${row.position}`}
+                    className={`wordLensTileBody${activeWordPosition === row.position ? " active" : ""}`}
                   >
-                    <span className="wordLensTileOriginal scriptureText" lang={data.originalSource.languageIso}>{row.original}</span>
-                    <span className="muted" dir="ltr">{row.transliteration || "—"}</span>
-                    <span
-                      className={`wordLensTileGloss ${row.glossSource}`}
-                      dir={row.glossSource === "lexicon_fallback" ? "ltr" : data.targetSource.direction}
-                      lang={row.glossSource === "lexicon_fallback" ? "en" : data.targetSource.languageIso}
-                    >{row.aiTranslation || "—"}</span>
-                    <span className="wordLensGlossSource" dir="ltr">{glossSourceLabel(row.glossSource)}</span>
-                  </button>
-                  {row.strongNormalized ? (
-                    <a href={`/word-analytics?strong=${encodeURIComponent(row.strongNormalized)}`} dir="ltr">{row.strongNormalized}</a>
-                  ) : <span className="muted" dir="ltr">No Strong’s number</span>}
+                    <button
+                      type="button"
+                      className="wordLensTileButton"
+                      onClick={() => selectWord(row.position, true)}
+                      aria-controls={`word-lens-details-${row.position}`}
+                      aria-expanded={Boolean(expandedRows[row.position])}
+                      aria-label={`Word ${row.position}: ${row.original}. Show lexical details`}
+                    >
+                      <span className="wordLensTileOriginal scriptureText" lang={data.originalSource.languageIso}>{row.original}</span>
+                      <span className="muted" dir="ltr">{row.transliteration || "—"}</span>
+                      <span
+                        className={`wordLensTileGloss ${row.glossSource}`}
+                        dir={row.glossSource === "lexicon_fallback" ? "ltr" : data.targetSource.direction}
+                        lang={row.glossSource === "lexicon_fallback" ? "en" : data.targetSource.languageIso}
+                      >{row.aiTranslation || "—"}</span>
+                      <span className="wordLensGlossSource" dir="ltr">{glossSourceLabel(row.glossSource)}</span>
+                    </button>
+                    {row.strongNormalized ? (
+                      <a href={`/word-analytics?strong=${encodeURIComponent(row.strongNormalized)}`} dir="ltr">{row.strongNormalized}</a>
+                    ) : <span className="muted" dir="ltr">No Strong’s number</span>}
+                  </div>
+                  {row.strongNormalized ? <button type="button" className="secondary lexiconPeekTrigger" dir="ltr"
+                    {...triggerProps(row.strongNormalized, `word-lens-tile-peek-${row.position}`)}>Peek</button> : null}
                   <span className="wordLensMorphPill" dir="ltr" title={row.morph ?? undefined}>
                     {[row.partOfSpeech && formatMorphField("partOfSpeech", row.partOfSpeech), row.long].filter(Boolean).join(" · ") || "Morphology unavailable"}
                   </span>
@@ -590,6 +671,7 @@ export default function WordLensPage() {
               ))}
             </ol>
           </section>
+          {peek ? <LexiconPeek key={peek.trigger.id} id={panelId} strong={peek.strong} onClose={closePeek} /> : null}
 
           <div className="wordLensTableWrap">
             <table className="wordLensTable">
@@ -665,13 +747,13 @@ export default function WordLensPage() {
                                 <p>
                                   <strong>Strong (normalized):</strong>{" "}
                                   {row.strongNormalized ? (
-                                    <a
-                                      href={`/word-analytics?strong=${encodeURIComponent(
-                                        row.strongNormalized
-                                      )}`}
-                                    >
-                                      {row.strongNormalized}
-                                    </a>
+                                    <span className="strongLinkActions">
+                                      <a href={`/word-analytics?strong=${encodeURIComponent(row.strongNormalized)}`}>
+                                        {row.strongNormalized}
+                                      </a>
+                                      <button type="button" className="secondary lexiconPeekTrigger"
+                                        {...triggerProps(row.strongNormalized, `word-lens-detail-peek-${row.position}`)}>Peek</button>
+                                    </span>
                                   ) : (
                                     "-"
                                   )}
