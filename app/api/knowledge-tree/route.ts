@@ -7,19 +7,22 @@ import {
   getKnowledgeTreeRoots,
   searchKnowledgeTree
 } from "@/lib/knowledge-tree";
+import { getKnowledgeTreeMapData } from "@/lib/semantic-neighbors";
 
 const querySchema = z.object({
   q: z.string().trim().min(1).max(160).optional(),
-  node: z.string().regex(/^r\d{2}(?:-m\d{2}(?:-l\d{2})?)?$/).optional()
-}).refine((input) => !(input.q && input.node), "Choose a node or a search query.");
+  node: z.string().regex(/^r\d{2}(?:-m\d{2}(?:-l\d{2})?)?$/).optional(),
+  map: z.literal("1").optional()
+}).refine((input) => [input.q, input.node, input.map].filter(Boolean).length <= 1, "Choose a node, search query, or map.");
 
 export function GET(request: Request) {
   const params = new URL(request.url).searchParams;
-  const parsed = querySchema.safeParse({ q: params.get("q") ?? undefined, node: params.get("node") ?? undefined });
-  if (!parsed.success || params.getAll("q").length > 1 || params.getAll("node").length > 1) {
-    return NextResponse.json({ error: "Invalid knowledge tree query. Use a node ID or a search of 1–160 characters." }, { status: 400 });
+  const parsed = querySchema.safeParse({ q: params.get("q") ?? undefined, node: params.get("node") ?? undefined, map: params.get("map") ?? undefined });
+  if (!parsed.success || ["q", "node", "map"].some((key) => params.getAll(key).length > 1)) {
+    return NextResponse.json({ error: "Invalid knowledge tree query. Use a node ID, a search of 1–160 characters, or map=1." }, { status: 400 });
   }
   const meta = getKnowledgeTreeMeta();
+  if (parsed.data.map) return NextResponse.json({ meta, ...getKnowledgeTreeMapData() });
   if (parsed.data.node) {
     const detail = getKnowledgeTreeNode(parsed.data.node);
     if (!detail) return NextResponse.json({ error: "Neighborhood not found." }, { status: 404 });

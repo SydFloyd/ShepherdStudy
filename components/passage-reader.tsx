@@ -7,6 +7,7 @@ import { useCallback, useEffect, useId, useRef, useState } from "react";
 
 import { PassageVersionSelect } from "@/components/passage-version-select";
 import { ScriptureAttribution } from "@/components/scripture-attribution";
+import { RelatedVersePreviews } from "@/components/semantic-verse-previews";
 import type { BibleSourceInfo } from "@/lib/bible";
 import { BIBLE_BOOKS, getAdjacentChapter, getBibleBook } from "@/lib/bible-books";
 import { buildPassagePath, tokenizeScriptureReferences } from "@/lib/scripture";
@@ -40,11 +41,12 @@ type OriginalWords = {
   }>;
 };
 
-type Tab = "notes" | "parallel" | "interlinear";
+type Tab = "notes" | "parallel" | "interlinear" | "related";
 const TABS: Array<{ id: Tab; label: string }> = [
   { id: "notes", label: "Notes & Cross-References" },
   { id: "parallel", label: "Parallel Translations" },
-  { id: "interlinear", label: "Original Words (Interlinear)" }
+  { id: "interlinear", label: "Original Words (Interlinear)" },
+  { id: "related", label: "Related" }
 ];
 
 function compareTranslations(translation: string) {
@@ -107,6 +109,7 @@ function VerseStudyDrawer({ verse, reference, source, onClose, allowRepeatedEsv 
   verse: ReaderVerse; reference: string; source: BibleSourceInfo; onClose: () => void; allowRepeatedEsv: boolean;
 }) {
   const [tab, setTab] = useState<Tab>("notes");
+  const [relatedOpened, setRelatedOpened] = useState(false);
   const [parallel, setParallel] = useState<CompareResponse | null>(null);
   const [words, setWords] = useState<OriginalWords | null>(null);
   const [parallelLoading, setParallelLoading] = useState(false);
@@ -218,7 +221,11 @@ function VerseStudyDrawer({ verse, reference, source, onClose, allowRepeatedEsv 
               event.preventDefault();
               tabButtons.current[next]?.focus();
             }}
-            onClick={() => { setTab(item.id); if (item.id === "parallel") void loadParallel(); }}>
+            onClick={() => {
+              setTab(item.id);
+              if (item.id === "parallel") void loadParallel();
+              if (item.id === "related") setRelatedOpened(true);
+            }}>
             {item.label}
           </button>
         ))}
@@ -247,7 +254,9 @@ function VerseStudyDrawer({ verse, reference, source, onClose, allowRepeatedEsv 
               </div>
             ))}
             <Link prefetch={false} href={`/compare?${compareQuery}`}>Open full parallel comparison →</Link>
-          </> : <>
+          </> : item.id === "related" ? (
+            relatedOpened ? <RelatedVersePreviews reference={reference} translation={translation} /> : null
+          ) : <>
             <p className="muted">AI alignments are assistive suggestions and may be mistaken. Strong’s lexicon glosses come from lexical data and are labeled separately. Read these helps alongside Scripture in context.</p>
             {!words ? <>
               <p className="muted">Loading original words uses your interlinear allowance.</p>

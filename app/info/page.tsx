@@ -198,6 +198,15 @@ export default function InfoPage() {
           book and follow each result back to its chapter. Search uses no AI.
         </p>
         <h3>
+          <Link href="/word-analytics">Lexicon &amp; Concordance</Link>
+        </h3>
+        <p>
+          Explore Strong&apos;s entries by number, Hebrew or Greek word,
+          transliteration, or English meaning. Follow definitions, root links,
+          grammar, and book counts back to readable WEB Scripture in context.
+          These local lookups use no AI quota.
+        </p>
+        <h3>
           <Link href="/compare">Compare</Link>
         </h3>
         <p>

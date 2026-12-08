@@ -17,7 +17,7 @@ export default function ExplorePage() {
         <h1>Explore Scripture by Meaning</h1>
         <p className="muted">Measured semantic neighborhoods from EmbeddingGemma 2 — an exploratory discovery tree, not doctrinal authority.</p>
         <p>Begin with a passage. Read it in context, pray for understanding, and weigh what you discover with Scripture and your local church.</p>
-        <a href="https://bible.kmproto.com/" target="_blank" rel="noreferrer">Open 3D Map in Bible Discovery ↗</a>
+        <p className="muted">Explore all 31,098 indexed verses through the tree, the constellation map, or a leaf cluster’s complete verse list.</p>
       </header>
       <Suspense fallback={<p role="status">Opening the Scripture discovery tree…</p>}>
         <KnowledgeTreeExplorer initialData={{ meta: getKnowledgeTreeMeta(), roots: getKnowledgeTreeRoots() }} />

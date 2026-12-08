@@ -1,8 +1,83 @@
+import type { Prisma } from "@prisma/client";
+
+import { normalizeLexiconTransliteration } from "@/lib/lexicon-utils";
 import { prisma } from "@/lib/prisma";
 import { buildPassagePath } from "@/lib/scripture";
 import { extractStrongCandidates, normalizeStrongCode } from "@/lib/strongs";
+import { parseMorphFields } from "@/lib/word-lens-deterministic";
 
 type SourceTranslation = "ugnt" | "uhb";
+export type LexiconLanguage = "all" | "hebrew" | "greek";
+
+const lexiconSelect = {
+  strong: true, language: true, lemma: true, translit: true,
+  pronunciation: true, strongsDef: true, kjvDef: true, derivation: true
+} satisfies Prisma.BibleLexiconSelect;
+
+export type LexiconEntry = Prisma.BibleLexiconGetPayload<{ select: typeof lexiconSelect }>;
+export type LexiconSearchPayload = {
+  query: string; language: LexiconLanguage; page: number; pageSize: number;
+  total: number; totalPages: number; items: LexiconEntry[];
+};
+
+async function transliterationMatches(query: string, language: LexiconLanguage) {
+  const normalized = normalizeLexiconTransliteration(query);
+  if (!normalized || /[^\p{Script=Latin}\p{M}\s'’ʻ-]/u.test(query)) return [];
+  // Only read the two small fields needed for spelling normalization. Definitions
+  // remain database-filtered and paginated; the imported dictionary is finite.
+  const entries = await prisma.bibleLexicon.findMany({
+    where: { ...(language === "all" ? {} : { language }), translit: { not: null } },
+    select: { strong: true, translit: true }
+  });
+  return entries.filter((entry) => normalizeLexiconTransliteration(entry.translit ?? "").includes(normalized));
+}
+
+export async function searchLexiconEntries(input: {
+  query: string; language?: LexiconLanguage; page?: number; pageSize?: number;
+}): Promise<LexiconSearchPayload> {
+  const query = input.query.trim();
+  const language = input.language ?? "all";
+  const page = Math.max(1, Math.trunc(input.page ?? 1));
+  const pageSize = Math.max(1, Math.min(100, Math.trunc(input.pageSize ?? 20)));
+  const strong = /^[GH]\d{1,6}$/i.test(query) ? normalizeStrongCode(query) : null;
+  const normalizedTranslit = normalizeLexiconTransliteration(query);
+  const spellingMatches = query ? await transliterationMatches(query, language) : [];
+  const exactWhere: Prisma.BibleLexiconWhereInput = {
+    ...(language === "all" ? {} : { language }),
+    OR: [
+      ...(strong ? [{ strong: { equals: strong, mode: "insensitive" as const } }] : []),
+      { lemma: { equals: query, mode: "insensitive" } },
+      { translit: { equals: query, mode: "insensitive" } },
+      { strong: { in: spellingMatches.filter((entry) => normalizeLexiconTransliteration(entry.translit ?? "") === normalizedTranslit).map((entry) => entry.strong) } }
+    ]
+  };
+  const where: Prisma.BibleLexiconWhereInput = {
+    ...(language === "all" ? {} : { language }),
+    ...(query ? { OR: [
+      ...["strong", "lemma", "translit", "kjvDef", "strongsDef"].map((field) => ({ [field]: { contains: query, mode: "insensitive" } })),
+      ...(strong ? [{ strong }] : []),
+      { strong: { in: spellingMatches.map((entry) => entry.strong) } }
+    ] } : {})
+  };
+  const [exactRows, total] = await Promise.all([
+    query ? prisma.bibleLexicon.findMany({ where: exactWhere, select: lexiconSelect }) : Promise.resolve([]),
+    prisma.bibleLexicon.count({ where })
+  ]);
+  function rank(entry: LexiconEntry) {
+    if (strong && entry.strong.toUpperCase() === strong) return 0;
+    if (entry.translit && normalizedTranslit && normalizeLexiconTransliteration(entry.translit) === normalizedTranslit) return 1;
+    return 2;
+  }
+  exactRows.sort((a, b) => rank(a) - rank(b) || a.strong.localeCompare(b.strong, "en", { numeric: true }));
+  const offset = (page - 1) * pageSize;
+  const exactPage = exactRows.slice(offset, offset + pageSize);
+  const rest = exactPage.length < pageSize ? await prisma.bibleLexicon.findMany({
+    where: { AND: [where, { strong: { notIn: exactRows.map((entry) => entry.strong) } }] },
+    select: lexiconSelect, orderBy: { strong: "asc" },
+    skip: Math.max(0, offset - exactRows.length), take: pageSize - exactPage.length
+  }) : [];
+  return { query, language, page, pageSize, total, totalPages: Math.ceil(total / pageSize), items: [...exactPage, ...rest] };
+}
 
 const GREEK_SCRIPT_RE = /[\u0370-\u03ff\u1f00-\u1fff]/;
 const HEBREW_SCRIPT_RE = /[\u0590-\u05ff]/;
@@ -75,15 +150,18 @@ type CanonicalResolution = {
 async function resolveCanonicalPair(input: {
   query: string;
   sourceTranslation: SourceTranslation;
+  requestedSource?: SourceTranslation | null;
 }): Promise<CanonicalResolution | null> {
   const normalizedQuery = input.query.trim();
-  const strongToken = normalizeStrongCode(normalizedQuery);
+  const strongToken = /^[GH]\d{1,6}$/i.test(normalizedQuery) ? normalizeStrongCode(normalizedQuery) : null;
   const strongSearchCandidates = strongToken
     ? buildStrongSearchCandidates(strongToken)
     : [];
   const normalizedLemma = normalizeLemma(normalizedQuery);
 
   if (strongToken) {
+    if ((strongToken.startsWith("H") && input.sourceTranslation !== "uhb") ||
+        (strongToken.startsWith("G") && input.sourceTranslation !== "ugnt")) return null;
     const lexicon = await prisma.bibleLexicon.findUnique({
       where: { strong: strongToken },
       select: { strong: true, lemma: true }
@@ -98,7 +176,7 @@ async function resolveCanonicalPair(input: {
     }
   }
 
-  if (!strongToken && normalizedLemma) {
+  if (!strongToken && normalizedLemma && inferSourceFromScript(normalizedLemma)) {
     const lexiconByLemma = await prisma.bibleLexicon.findFirst({
       where: {
         lemma: normalizedLemma,
@@ -115,6 +193,19 @@ async function resolveCanonicalPair(input: {
         source: "lexicon"
       };
     }
+  }
+
+  if (!strongToken && !inferSourceFromScript(normalizedLemma)) {
+    const language = input.requestedSource ? (input.requestedSource === "ugnt" ? "greek" : "hebrew") : "all";
+    const exact = await prisma.bibleLexicon.findFirst({
+      where: { translit: { equals: normalizedQuery, mode: "insensitive" }, ...(language === "all" ? {} : { language }) },
+      orderBy: { strong: "asc" }, select: lexiconSelect
+    });
+    const matches = exact ? null : await searchLexiconEntries({ query: normalizedQuery, language, pageSize: 2 });
+    const entry = exact ?? matches?.items.find((item) => item.translit && normalizeLexiconTransliteration(item.translit) === normalizeLexiconTransliteration(normalizedQuery))
+      ?? (matches?.total === 1 ? matches.items[0] : null);
+    if (!entry) return null;
+    return { resolvedStrong: entry.strong, resolvedLemma: entry.lemma, sourceTranslation: entry.language === "hebrew" ? "uhb" : "ugnt", source: "lexicon" };
   }
 
   const frequencyRows = await prisma.bibleWord.findMany({
@@ -147,7 +238,7 @@ async function resolveCanonicalPair(input: {
     }
 
     const normalizedStrong =
-      normalizedStrongs[0] ?? normalizeStrongCode(row.strong) ?? null;
+      strongToken ?? normalizedStrongs[0] ?? normalizeStrongCode(row.strong) ?? null;
     if (!normalizedStrong) {
       continue;
     }
@@ -200,6 +291,8 @@ export type WordAnalyticsPayload = {
   lexicon: {
     lemma: string;
     translit: string | null;
+    pronunciation: string | null;
+    derivation: string | null;
     strongsDef: string | null;
     kjvDef: string | null;
   };
@@ -210,6 +303,7 @@ export type WordAnalyticsPayload = {
     firstReference: string;
     lastReference: string;
   }>;
+  morphologyStats: Array<{ label: string; count: number }>;
   occurrences: {
     book: string | null;
     page: number;
@@ -222,6 +316,11 @@ export type WordAnalyticsPayload = {
       position: number;
       previewWords: string[];
       chapterPath: string | null;
+      englishText: string | null;
+      compareHref: string;
+      wordLensHref: string;
+      studyHref: string;
+      readHref: string | null;
     }>;
   };
 };
@@ -241,55 +340,64 @@ export async function buildWordAnalyticsPayload(input: {
   const page = Math.max(1, input.page ?? 1);
   const canonical = await resolveCanonicalPair({
     query: input.query,
-    sourceTranslation
+    sourceTranslation,
+    requestedSource: input.sourceTranslation
   });
 
   if (!canonical) {
     return null;
   }
 
-  const lexicon = await prisma.bibleLexicon.findUnique({
-    where: { strong: canonical.resolvedStrong },
-    select: {
-      lemma: true,
-      translit: true,
-      strongsDef: true,
-      kjvDef: true
-    }
-  });
-
-  const candidateRows = await prisma.bibleWord.findMany({
-    where: {
-      translation: canonical.sourceTranslation,
-      lemma: canonical.resolvedLemma,
-      OR: buildStrongSearchCandidates(canonical.resolvedStrong).map(
-        (candidate) => ({
-          strong: { contains: candidate }
-        })
-      )
-    },
-    select: {
-      book: true,
-      bookOrder: true,
-      chapter: true,
-      verse: true,
-      position: true,
-      strong: true
-    },
-    orderBy: [
-      { bookOrder: "asc" },
-      { chapter: "asc" },
-      { verse: "asc" },
-      { position: "asc" }
-    ]
-  });
+  const [lexicon, candidateRows] = await Promise.all([
+    prisma.bibleLexicon.findUnique({
+      where: { strong: canonical.resolvedStrong },
+      select: {
+        lemma: true,
+        translit: true,
+        pronunciation: true,
+        derivation: true,
+        strongsDef: true,
+        kjvDef: true
+      }
+    }),
+    prisma.bibleWord.findMany({
+      where: {
+        translation: canonical.sourceTranslation,
+        lemma: canonical.resolvedLemma,
+        OR: buildStrongSearchCandidates(canonical.resolvedStrong).map(
+          (candidate) => ({ strong: { contains: candidate } })
+        )
+      },
+      select: {
+        book: true,
+        bookOrder: true,
+        chapter: true,
+        verse: true,
+        position: true,
+        strong: true,
+        morph: true
+      },
+      orderBy: [
+        { bookOrder: "asc" },
+        { chapter: "asc" },
+        { verse: "asc" },
+        { position: "asc" }
+      ]
+    })
+  ]);
 
   const occurrenceRows = candidateRows.filter((row) =>
     extractStrongCandidates(row.strong).includes(canonical.resolvedStrong)
   );
-  if (occurrenceRows.length === 0) {
-    return null;
+
+  const morphologyCounts = new Map<string, number>();
+  for (const row of occurrenceRows) {
+    const fields = parseMorphFields({ sourceTranslation: canonical.sourceTranslation, morph: row.morph });
+    const label = fields.partOfSpeech ? fields.partOfSpeech[0].toUpperCase() + fields.partOfSpeech.slice(1) : "Unclassified";
+    morphologyCounts.set(label, (morphologyCounts.get(label) ?? 0) + 1);
   }
+  const morphologyStats = Array.from(morphologyCounts, ([label, count]) => ({ label, count }))
+    .sort((a, b) => b.count - a.count || a.label.localeCompare(b.label));
 
   const statsByBook = new Map<string, BookStatAccumulator>();
   for (const row of occurrenceRows) {
@@ -338,7 +446,9 @@ export async function buildWordAnalyticsPayload(input: {
       lastReference: formatReference(item.book, item.lastChapter, item.lastVerse)
     }));
 
-  const selectedBook =
+  // Omitted book retains the original API's first-book default; "all" is an
+  // additive browse option used by the workspace's All books filter.
+  const selectedBook = input.book === "all" ? null :
     input.book && statsByBook.has(input.book) ? input.book : bookStats[0]?.book ?? null;
   const selectedRows = selectedBook
     ? occurrenceRows.filter((row) => row.book === selectedBook)
@@ -357,27 +467,31 @@ export async function buildWordAnalyticsPayload(input: {
     };
   });
 
-  const verseWordRows =
-    pageVerseScope.length > 0
-      ? await prisma.bibleWord.findMany({
-          where: {
-            translation: canonical.sourceTranslation,
-            OR: pageVerseScope
-          },
-          orderBy: [
-            { bookOrder: "asc" },
-            { chapter: "asc" },
-            { verse: "asc" },
-            { position: "asc" }
-          ],
-          select: {
-            book: true,
-            chapter: true,
-            verse: true,
-            text: true
-          }
-        })
-      : [];
+  const [verseWordRows, englishRows] = await Promise.all([
+    pageVerseScope.length ? prisma.bibleWord.findMany({
+      where: {
+        translation: canonical.sourceTranslation,
+        OR: pageVerseScope
+      },
+      orderBy: [
+        { bookOrder: "asc" },
+        { chapter: "asc" },
+        { verse: "asc" },
+        { position: "asc" }
+      ],
+      select: {
+        book: true,
+        chapter: true,
+        verse: true,
+        text: true
+      }
+    }) : Promise.resolve([]),
+    pageVerseScope.length ? prisma.bibleVerse.findMany({
+      where: { translation: "web", OR: pageVerseScope },
+      select: { book: true, chapter: true, verse: true, text: true }
+    }) : Promise.resolve([])
+  ]);
+  const englishByVerse = new Map(englishRows.map((row) => [`${row.book}::${row.chapter}::${row.verse}`, row.text]));
 
   const wordsByVerse = new Map<string, string[]>();
   for (const row of verseWordRows) {
@@ -396,7 +510,12 @@ export async function buildWordAnalyticsPayload(input: {
       verse: row.verse,
       position: row.position,
       previewWords: wordsByVerse.get(verseKey) ?? [],
-      chapterPath: buildPassagePath(reference, canonical.sourceTranslation)
+      chapterPath: buildPassagePath(reference, canonical.sourceTranslation),
+      readHref: buildPassagePath(reference, "web"),
+      englishText: englishByVerse.get(verseKey) ?? null,
+      compareHref: `/compare?ref=${encodeURIComponent(reference)}`,
+      wordLensHref: `/word-lens?ref=${encodeURIComponent(reference)}`,
+      studyHref: `/study?ref=${encodeURIComponent(reference)}`
     };
   });
 
@@ -410,10 +529,13 @@ export async function buildWordAnalyticsPayload(input: {
     lexicon: {
       lemma: lexicon?.lemma ?? canonical.resolvedLemma,
       translit: lexicon?.translit ?? null,
+      pronunciation: lexicon?.pronunciation ?? null,
+      derivation: lexicon?.derivation ?? null,
       strongsDef: lexicon?.strongsDef ?? null,
       kjvDef: lexicon?.kjvDef ?? null
     },
     bookStats,
+    morphologyStats,
     occurrences: {
       book: selectedBook,
       page,

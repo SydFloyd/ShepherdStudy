@@ -38,7 +38,7 @@ export function BibleDirectory({ initialTranslation }: { initialTranslation: str
           </div>
         </section>
       ))}
-      <p className="readerConcordanceLink"><Link href={`/word-analytics?${new URLSearchParams({ translation })}`}>Explore Strong’s Word Concordance →</Link></p>
+      <p className="readerConcordanceLink"><Link href="/word-analytics">Lexicon &amp; Concordance →</Link></p>
     </div>
   );
 }

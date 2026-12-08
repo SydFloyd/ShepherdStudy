@@ -436,7 +436,7 @@ export default function WordLensPage() {
             <a href={buildPassagePath(data.reference, data.translation) ?? "/search"}>Read chapter</a>
             <a href={`/compare?${new URLSearchParams({ ref: data.reference, translations: Array.from(new Set([data.translation, "kjv", "web"])).join(",") })}`}>Compare translations</a>
             <a href={`/study?${new URLSearchParams({ ref: data.reference, translation: data.translation })}`}>Study passage</a>
-            <a href="/word-analytics">Word Concordance</a>
+            <a href="/word-analytics">Lexicon &amp; Concordance</a>
           </nav>
           {data.notice ? <p className="muted">{data.notice}</p> : null}
 

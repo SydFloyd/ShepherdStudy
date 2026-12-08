@@ -5,6 +5,19 @@ function get(params: Record<string, string> = {}) {
 }
 
 describe("Knowledge Tree HTTP route", () => {
+  it("returns the full constellation and rejects conflicting map queries", async () => {
+    const response = get({ map: "1" });
+    expect(response.status).toBe(200);
+    const data = await response.json();
+    expect(data.nodes).toHaveLength(363);
+    expect(data.roots).toHaveLength(14);
+    expect(data.bridges.length).toBeGreaterThan(363);
+    expect(data.nodes[0]).toMatchObject({ x: expect.any(Number), y: expect.any(Number), color: expect.any(String) });
+    expect(get({ map: "0" }).status).toBe(400);
+    expect(get({ map: "1", node: "r01" }).status).toBe(400);
+    expect(get({ map: "1", q: "faith" }).status).toBe(400);
+    expect(GET(new Request("http://localhost/api/knowledge-tree?map=1&map=1")).status).toBe(400);
+  });
   it("lists roots with source attribution and the exploratory disclaimer", async () => {
     const response = get();
     expect(response.status).toBe(200);

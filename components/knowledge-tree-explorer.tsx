@@ -5,6 +5,9 @@ import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
 
+import { KnowledgeTreeMap } from "@/components/knowledge-tree-map";
+import { LeafMemberBrowser } from "@/components/semantic-verse-previews";
+
 import type {
   KnowledgeTreeDetail,
   KnowledgeTreeMeta,
@@ -84,6 +87,8 @@ function NeighborhoodDetail({ detail, meta }: { detail: KnowledgeTreeDetail; met
         <p className="muted exploreSource">{meta.source.title} (WEB) · {meta.source.license} · <a href={meta.source.url} target="_blank" rel="noreferrer">{meta.source.attribution}</a></p>
       </section>
 
+      {node.level === 3 ? <LeafMemberBrowser key={node.id} leafId={node.id} total={node.verse_count} /> : null}
+
       {relatedNodes.length > 0 ? (
         <section className="exploreBridges" aria-labelledby="bridges-title">
           <h3 id="bridges-title">Related Bridge Neighborhoods</h3>
@@ -109,6 +114,7 @@ export function KnowledgeTreeExplorer({ initialData }: {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [retry, setRetry] = useState(0);
+  const [view, setView] = useState<"tree" | "map">(searchParams.get("view") === "map" ? "map" : "tree");
   const searchTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   useEffect(() => {
@@ -164,6 +170,10 @@ export function KnowledgeTreeExplorer({ initialData }: {
         <input id="explore-search" type="search" maxLength={160} value={draft} placeholder="Filter themes, keywords, or topics…" onChange={(event) => search(event.target.value)} />
         <p className="muted">{number(meta.verseCount)} verses · {meta.counts.roots} regions → {meta.counts.mids} neighborhoods → {meta.counts.leaves} leaf clusters</p>
       </div>
+      <div className="exploreViewToggle" role="group" aria-label="Explorer view">
+        <button type="button" aria-pressed={view === "tree"} onClick={() => setView("tree")}>Tree</button>
+        <button type="button" aria-pressed={view === "map"} onClick={() => setView("map")}>Map</button>
+      </div>
       <nav className="exploreBreadcrumb" aria-label="Knowledge tree breadcrumb">
         <ol>
           <li><Link href="/explore" aria-current={!nodeId && !query ? "page" : undefined}>All Regions</Link></li>
@@ -176,7 +186,11 @@ export function KnowledgeTreeExplorer({ initialData }: {
         {loading ? "Opening neighborhoods…" : matches ? `${matches.length} matching neighborhoods` : ""}
       </p>
       {error ? <div className="card" role="alert"><p>{error}</p><button type="button" onClick={() => setRetry((current) => current + 1)}>Try again</button> <Link href="/explore">All Regions</Link></div> : null}
-      {data ? <div className="exploreLayout">
+      <div className={`exploreLayout${view === "map" ? " exploreMapLayout" : ""}`}>
+        <div>
+          {view === "map" ? <div className="card"><KnowledgeTreeMap selectedId={nodeId} onSelect={(id) => {
+            router.push(`/explore?node=${id}&view=map` as Route, { scroll: false });
+          }} /></div> : null}
         <section className="card exploreNavigation" aria-labelledby="explore-navigation-title">
           <h2 id="explore-navigation-title">{matches ? "Matching neighborhoods" : roots ? "All Regions" : detail?.children.length ? `Browse ${detail.node.level === 1 ? "neighborhoods" : "leaf clusters"}` : "Leaf cluster"}</h2>
           {roots ? <p className="muted">Choose a region to begin exploring.</p> : null}
@@ -188,14 +202,15 @@ export function KnowledgeTreeExplorer({ initialData }: {
           {matches?.length === 0 ? <p className="muted">No matching neighborhoods. Try a shorter keyword or a Bible book name.</p> : null}
           {detail?.node.level === 3 ? <><p className="muted">You have reached a leaf of the discovery tree. Read its exemplar passages, follow a bridge, or return to its neighborhood.</p><Link href={nodeHref(detail.node.parent_id!)}>Back to neighborhood →</Link></> : null}
         </section>
-        {detail ? <NeighborhoodDetail detail={detail} meta={meta} /> : <aside className="card exploreIntroduction">
+        </div>
+        {detail ? <NeighborhoodDetail key={detail.node.id} detail={detail} meta={meta} /> : !loading ? <aside className="card exploreIntroduction">
           <p className="readerEyebrow">A starting point for reading</p>
           <h2>Follow the words back to Scripture.</h2>
           <p>Choose a region or search for a topic to find representative passages. Each neighborhood leads to smaller clusters and bridges to nearby themes.</p>
           <p className="muted">{meta.disclaimer}</p>
           <p className="muted">Search matches the tree&apos;s labels, keywords, books, and exemplar passages. It does not run AI or a live embedding model.</p>
-        </aside>}
-      </div> : null}
+        </aside> : null}
+      </div>
     </div>
   );
 }

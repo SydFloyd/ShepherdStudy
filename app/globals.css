@@ -3337,6 +3337,209 @@ button:disabled {
   align-items: start;
 }
 
+.exploreViewToggle {
+  display: inline-flex;
+  justify-self: start;
+  gap: 4px;
+  padding: 4px;
+  border: 1px solid var(--stroke);
+  border-radius: 10px;
+  background: var(--panel);
+}
+
+.exploreViewToggle button {
+  background: transparent;
+  color: var(--ink);
+  border: 0;
+  min-width: 76px;
+}
+
+.exploreViewToggle button[aria-pressed="true"] {
+  background: var(--accent);
+  color: white;
+}
+
+.exploreMapLayout {
+  grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr);
+}
+
+.exploreMapLayout > div > .card + .card {
+  margin-top: 16px;
+}
+
+.knowledgeMap,
+.mapSurface {
+  min-width: 0;
+  position: relative;
+}
+
+.mapToolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 12px;
+  font-size: 0.85rem;
+}
+
+.mapSurface {
+  background: radial-gradient(ellipse at center, #fffefb, #f0ebdf);
+  border: 1px solid var(--stroke);
+  border-radius: 12px;
+  overflow: hidden;
+}
+
+.mapSurface canvas {
+  display: block;
+  width: 100%;
+  height: clamp(320px, 48vw, 500px);
+  touch-action: none;
+  cursor: crosshair;
+}
+
+.mapSurface canvas:active {
+  cursor: grabbing;
+}
+
+.mapTooltip {
+  position: absolute;
+  width: 200px;
+  display: grid;
+  gap: 5px;
+  padding: 10px 12px;
+  background: var(--panel);
+  border: 1px solid var(--stroke);
+  border-radius: 8px;
+  box-shadow: 0 3px 14px #1f2a1f20;
+  pointer-events: none;
+  font-size: 0.85rem;
+  overflow-wrap: anywhere;
+}
+
+.mapTooltip span,
+.mapCaption {
+  font-size: 0.8rem;
+  line-height: 1.5;
+}
+
+.mapLegend,
+.mapAccessibleList ul {
+  list-style: none;
+  padding: 0;
+}
+
+.mapLegend {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 4px 10px;
+}
+
+.mapLegend button {
+  background: transparent;
+  border: 0;
+  color: var(--ink);
+  font: inherit;
+  font-size: 0.78rem;
+  text-align: start;
+  padding: 5px 0;
+}
+
+.mapLegend button span {
+  display: inline-block;
+  width: 9px;
+  height: 9px;
+  margin-inline-end: 6px;
+  border-radius: 50%;
+}
+
+.mapAccessibleList summary,
+.leafMemberBrowser summary {
+  cursor: pointer;
+  color: var(--accent);
+  font-weight: 600;
+  padding-block: 12px;
+}
+
+.mapAccessibleList ul {
+  max-height: 360px;
+  overflow-y: auto;
+}
+
+.mapAccessibleList li a {
+  display: block;
+  padding: 8px 4px;
+  font-size: 0.85rem;
+}
+
+.mapAccessibleList [aria-current="true"] {
+  background: var(--accent-soft);
+}
+
+.semanticPreview {
+  padding-block: 16px;
+  border-top: 1px solid var(--stroke);
+}
+
+.semanticPreview h4 {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin: 0 0 10px;
+}
+
+.semanticPreview .scriptureText {
+  font-size: 1.05rem;
+  line-height: 1.7;
+  margin: 0 0 12px;
+}
+
+.semanticScore {
+  border-radius: 20px;
+  padding: 3px 8px;
+  background: var(--accent-soft);
+  color: var(--accent);
+  font: 0.72rem system-ui, sans-serif;
+  white-space: nowrap;
+}
+
+.semanticAidNote {
+  border-inline-start: 3px solid var(--accent);
+  padding-inline-start: 12px;
+  line-height: 1.6;
+}
+
+.relatedVerses .scriptureActions,
+.leafMemberBrowser .scriptureActions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 16px;
+}
+
+.relatedVerses .exploreBreadcrumb ol {
+  font-size: 0.8rem;
+  line-height: 1.8;
+}
+
+.leafMemberBrowser {
+  margin-block: 22px;
+  border-block: 1px solid var(--stroke);
+}
+
+.semanticPagination {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-block: 16px;
+  font-size: 0.85rem;
+}
+
+@media (max-width: 760px) {
+  .exploreMapLayout { grid-template-columns: minmax(0, 1fr); }
+  .mapLegend { grid-template-columns: minmax(0, 1fr); }
+}
+
 .exploreNavigation,
 .exploreInspector,
 .exploreIntroduction {
@@ -3528,11 +3731,68 @@ button:disabled {
     grid-template-columns: minmax(0, 1fr);
   }
 
-  .exploreNavigation:has(+ .exploreInspector) .exploreNodeList {
+  .exploreLayout:has(> .exploreInspector) .exploreNavigation .exploreNodeList {
     grid-template-columns: repeat(auto-fit, minmax(190px, 1fr));
   }
 
   .explorePassage .scriptureActions {
     gap: 14px;
   }
+}
+
+/* Strong's Lexicon & Concordance */
+.lexiconWorkspace { gap: 18px; }
+.lexiconWelcome h1 { margin: 6px 0 12px; }
+.lexiconSearchForm { display: grid; gap: 10px; margin-block: 24px 16px; }
+.lexiconSearchForm > label { font-weight: 700; }
+.lexiconSearchRow { display: flex; gap: 10px; }
+.lexiconSearchRow input { flex: 1; min-width: 0; }
+.lexiconLanguages { display: flex; flex-wrap: wrap; gap: 12px; border: 0; margin: 0; padding: 8px 0; }
+.lexiconLanguages legend { color: var(--muted); font-size: .9rem; }
+.lexiconLanguages label { display: inline-flex; align-items: center; gap: 6px; cursor: pointer; }
+.lexiconLanguages input { width: auto; margin: 0; accent-color: var(--accent); }
+.lexiconStarters { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 18px; }
+.lexiconStarters a, .lexiconMorphology span { border: 1px solid var(--stroke); background: var(--accent-soft); border-radius: 20px; padding: 7px 12px; line-height: 1.45; }
+.lexiconStarters a:hover, .lexiconMatch:hover { background: #edf2e8; }
+.lexiconMatchList { list-style: none; padding: 0; margin: 16px 0; }
+.lexiconMatchList li + li { border-top: 1px solid var(--stroke); }
+.lexiconMatch { display: grid; grid-template-columns: 75px minmax(150px, .75fr) minmax(0, 1.5fr); align-items: baseline; gap: 12px; padding: 16px 8px; border-radius: 6px; }
+.lexiconMatchWord bdi { display: inline-block; font-size: 1.3rem; margin-inline-end: 8px; }
+.lexiconMatchWord > span { color: var(--muted); }
+.lexiconMatchDefinition { color: var(--ink); line-height: 1.6; }
+.lexiconStudyCard h2 { display: flex; align-items: baseline; flex-wrap: wrap; gap: 20px; }
+.lexiconLemma { font-size: 2rem; line-height: 1.6; }
+.lexiconDetails { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 18px; }
+.lexiconDetails dt { font-size: .85rem; font-weight: 700; color: var(--muted); margin-bottom: 6px; }
+.lexiconDetails dd { margin: 0; line-height: 1.75; overflow-wrap: anywhere; }
+.lexiconDetails dd a { text-decoration: underline; text-underline-offset: 3px; }
+.lexiconDetailFull { grid-column: 1 / -1; }
+.lexiconStudyLayout { display: grid; grid-template-columns: minmax(235px, .7fr) minmax(0, 1.8fr); gap: 18px; align-items: start; }
+.lexiconSidebar { align-content: start; min-width: 0; gap: 18px; }
+.lexiconSidebar h2, .lexiconOccurrences h2 { margin-top: 0; font-size: 1.25rem; }
+.lexiconBookList { display: grid; gap: 5px; margin-top: 6px; max-height: 480px; overflow-y: auto; }
+.lexiconBookFilter { display: flex; justify-content: space-between; gap: 10px; width: 100%; position: relative; overflow: hidden; border: 1px solid transparent; border-radius: 6px; background: transparent; color: var(--ink); text-align: start; padding: 10px; isolation: isolate; }
+.lexiconBookFilter[aria-pressed="true"] { border-color: var(--accent); background: var(--accent-soft); }
+.lexiconBookFilter:hover { border-color: var(--stroke); }
+.lexiconBookBar { position: absolute; inset: 0 auto 0 0; background: var(--accent-soft); opacity: .6; z-index: -1; }
+.lexiconMorphology { display: flex; flex-wrap: wrap; gap: 8px; }
+.lexiconOccurrences { min-width: 0; }
+.lexiconOccurrence { padding-block: 22px; border-top: 1px solid var(--stroke); }
+.lexiconOccurrence h3 { margin: 0 0 12px; font-size: 1.1rem; }
+.lexiconEnglish { line-height: 1.85; margin-top: 0; }
+.lexiconOriginal { margin-block: 12px 18px; color: var(--muted); }
+.lexiconOriginal > span { font-size: .9rem; }
+.lexiconOriginal p { font-size: 1.15rem; line-height: 1.9; color: var(--ink); }
+.lexiconWorkspace :is(a, button, input, summary):focus-visible { outline: 3px solid var(--accent); outline-offset: 3px; }
+.lexiconWorkspace .wordAnalyticsPager { flex-wrap: wrap; }
+@media (max-width: 860px) {
+  .lexiconStudyLayout { grid-template-columns: 1fr; }
+  .lexiconMatch { grid-template-columns: 70px minmax(0, 1fr); }
+  .lexiconMatchDefinition { grid-column: 1 / -1; }
+}
+@media (max-width: 520px) {
+  .lexiconSearchRow { flex-direction: column; }
+  .lexiconDetails { grid-template-columns: 1fr; }
+  .lexiconStarters { display: grid; }
+  .lexiconStarters a { border-radius: 8px; }
 }

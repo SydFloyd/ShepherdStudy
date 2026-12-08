@@ -1,15 +1,12 @@
 import { NextResponse } from "next/server";
-import { getServerSession } from "next-auth";
 import { z } from "zod";
 
-import { authOptions } from "@/lib/auth";
 import { getRequestMeta, logEvent } from "@/lib/logger";
-import { consumeQuota } from "@/lib/quota";
+import { isPrismaDatabaseUnavailableError } from "@/lib/prisma-errors";
 import { readJsonBody, requestBodyErrorResponse } from "@/lib/request-body";
 import { getRequestId } from "@/lib/request-context";
 import { captureServerException } from "@/lib/sentry";
-import { resolveActiveUserId } from "@/lib/session-user";
-import { buildWordAnalyticsPayload } from "@/lib/word-analytics";
+import { buildWordAnalyticsPayload, searchLexiconEntries } from "@/lib/word-analytics";
 
 const inputSchema = z.object({
   query: z.string().trim().min(1).max(120),
@@ -18,6 +15,47 @@ const inputSchema = z.object({
   page: z.number().int().min(1).optional(),
   pageSize: z.number().int().min(10).max(100).optional()
 });
+
+const searchSchema = z.object({
+  mode: z.literal("lexicon").default("lexicon"),
+  q: z.string().trim().max(120).default(""),
+  language: z.enum(["all", "hebrew", "greek"]).default("all"),
+  page: z.coerce.number().int().min(1).max(1_000_000).default(1),
+  pageSize: z.coerce.number().int().min(1).max(100).default(20)
+}).strict();
+
+function failureResponse(error: unknown, requestId: string, method: string) {
+  if (error instanceof z.ZodError) {
+    return NextResponse.json({ error: "Invalid word analytics request." }, { status: 400 });
+  }
+  if (isPrismaDatabaseUnavailableError(error)) {
+    return NextResponse.json(
+      { error: "The local lexicon is temporarily unavailable. Please try again shortly." },
+      { status: 503, headers: { "Retry-After": "30" } }
+    );
+  }
+  captureServerException(error, { route: "/api/word-analytics", requestId });
+  logEvent("error", "word_analytics.failure", { requestId, method, error });
+  return NextResponse.json({ error: "Unable to load the lexicon right now." }, { status: 500 });
+}
+
+// Local Scripture data is freely browsable. Neither handler uses AI quota.
+export async function GET(req: Request) {
+  const requestId = await getRequestId();
+  try {
+    const params = new URL(req.url).searchParams;
+    for (const key of params.keys()) {
+      if (params.getAll(key).length > 1) {
+        return NextResponse.json({ error: "Invalid lexicon search request." }, { status: 400 });
+      }
+    }
+    const input = searchSchema.parse(Object.fromEntries(params));
+    const payload = await searchLexiconEntries({ query: input.q, language: input.language, page: input.page, pageSize: input.pageSize });
+    return NextResponse.json(payload, { headers: { "Cache-Control": "no-store" } });
+  } catch (error) {
+    return failureResponse(error, requestId, req.method);
+  }
+}
 
 export async function POST(req: Request) {
   const requestId = await getRequestId();
@@ -29,28 +67,6 @@ export async function POST(req: Request) {
 
   try {
     const input = inputSchema.parse(await readJsonBody(req));
-    const session = await getServerSession(authOptions);
-    const userId = await resolveActiveUserId(session?.user?.id);
-    const quotaDecision = await consumeQuota({
-      request: req,
-      userId,
-      feature: "INTERLINEAR"
-    });
-    if (!quotaDecision.allowed) {
-      return NextResponse.json(
-        {
-          error:
-            quotaDecision.reason === "daily_limit"
-              ? "Daily interlinear limit reached. Please try again tomorrow."
-              : "Too many interlinear requests in a short period. Please wait and retry.",
-          quota: quotaDecision
-        },
-        {
-          status: 429,
-          headers: { "Retry-After": String(quotaDecision.retryAfterSeconds) }
-        }
-      );
-    }
 
     const payload = await buildWordAnalyticsPayload({
       query: input.query,
@@ -61,7 +77,7 @@ export async function POST(req: Request) {
     });
     if (!payload) {
       return NextResponse.json(
-        { error: "No lemma/Strong match found for this query." },
+        { error: "No single lexicon root found. Search the lexicon to choose a Strong's entry." },
         { status: 404 }
       );
     }
@@ -75,30 +91,13 @@ export async function POST(req: Request) {
       totalOccurrences: payload.occurrences.total
     });
 
-    return NextResponse.json({
-      ...payload,
-      quota: quotaDecision
-    });
+    return NextResponse.json(payload);
   } catch (error) {
     const bodyErrorResponse = requestBodyErrorResponse(error);
     if (bodyErrorResponse) {
       return bodyErrorResponse;
     }
 
-    if (error instanceof z.ZodError) {
-      return NextResponse.json(
-        { error: "Invalid word analytics request." },
-        { status: 400 }
-      );
-    }
-    captureServerException(error, {
-      route: "/api/word-analytics",
-      requestId
-    });
-    logEvent("error", "word_analytics.failure", { ...requestMeta, error });
-    return NextResponse.json(
-      { error: "Unable to build word analytics right now." },
-      { status: 500 }
-    );
+    return failureResponse(error, requestId, req.method);
   }
 }
