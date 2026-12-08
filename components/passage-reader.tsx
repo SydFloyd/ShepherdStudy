@@ -8,8 +8,10 @@ import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { PassageVersionSelect } from "@/components/passage-version-select";
 import { ScriptureAttribution } from "@/components/scripture-attribution";
 import { RelatedVersePreviews } from "@/components/semantic-verse-previews";
+import { useQuickJump } from "@/components/quick-jump-palette";
 import type { BibleSourceInfo } from "@/lib/bible";
 import { BIBLE_BOOKS, getAdjacentChapter, getBibleBook } from "@/lib/bible-books";
+import { isEditableTarget } from "@/lib/keyboard-navigation";
 import { buildPassagePath, tokenizeScriptureReferences } from "@/lib/scripture";
 import type { CompareResponse } from "@/lib/verse-compare-contract";
 import type { WordLensGlossSource } from "@/lib/word-lens-alignment";
@@ -129,7 +131,7 @@ function VerseStudyDrawer({ verse, reference, source, onClose, allowRepeatedEsv 
   useEffect(() => {
     closeButton.current?.focus({ preventScroll: true });
     function onKeyDown(event: KeyboardEvent) {
-      if (event.key === "Escape") { event.preventDefault(); onClose(); }
+      if (event.key === "Escape" && !document.querySelector(".quickJumpBackdrop, .displayMenuPopover")) { event.preventDefault(); onClose(); }
     }
     document.addEventListener("keydown", onKeyDown);
     return () => {
@@ -294,14 +296,49 @@ export function PassageReader({ book, chapter, data, highlightRange, allowRepeat
   highlightRange: { start: number; end: number } | null;
   allowRepeatedEsv?: boolean;
 }) {
+  const router = useRouter();
+  const { isOpen: quickJumpOpen } = useQuickJump();
   const [selectedVerse, setSelectedVerse] = useState<ReaderVerse | null>(null);
   const verseElements = useRef(new Map<number, HTMLSpanElement>());
   const selectedNumber = useRef<number | null>(null);
   const closeDrawer = useCallback(() => {
     setSelectedVerse(null);
     if (selectedNumber.current !== null) verseElements.current.get(selectedNumber.current)?.focus({ preventScroll: true });
+    selectedNumber.current = null;
   }, []);
   const translation = data.source.translation;
+
+  useEffect(() => {
+    function onKeyDown(event: KeyboardEvent) {
+      if (event.defaultPrevented || event.isComposing || event.ctrlKey || event.metaKey || event.altKey ||
+        quickJumpOpen || isEditableTarget(event.target) || document.querySelector(".displayMenuPopover")) return;
+      if (event.target instanceof Element && event.target.closest("form") && event.target.closest('button, a, [role="button"], [role="link"]')) return;
+      if (event.key === "[" || event.key === "]") {
+        const adjacent = getAdjacentChapter(book, chapter);
+        const destination = event.key === "[" ? adjacent.previous : adjacent.next;
+        if (destination) {
+          event.preventDefault();
+          router.push(`${destination.path}?${new URLSearchParams({ translation })}` as Route);
+        }
+        return;
+      }
+      if (!["j", "k", "ArrowDown", "ArrowUp"].includes(event.key) || !data.verses.length) return;
+      event.preventDefault();
+      const forwards = event.key === "j" || event.key === "ArrowDown";
+      const current = data.verses.findIndex((verse) => verse.verse === selectedNumber.current);
+      const index = current < 0 ? (forwards ? 0 : data.verses.length - 1)
+        : Math.max(0, Math.min(data.verses.length - 1, current + (forwards ? 1 : -1)));
+      const verse = data.verses[index];
+      selectedNumber.current = verse.verse;
+      setSelectedVerse(verse);
+      verseElements.current.get(verse.verse)?.scrollIntoView({
+        block: "nearest", behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth"
+      });
+    }
+    document.addEventListener("keydown", onKeyDown);
+    return () => document.removeEventListener("keydown", onKeyDown);
+  }, [book, chapter, data.verses, translation, quickJumpOpen, router]);
+
   const groups: Array<{ paragraph: number; verses: ReaderVerse[] }> = [];
   for (const verse of data.verses) {
     const last = groups[groups.length - 1];
@@ -318,7 +355,7 @@ export function PassageReader({ book, chapter, data, highlightRange, allowRepeat
         </header>
         <ChapterNavigation book={book} chapter={chapter} translation={translation} position="top" />
         <article className="card readerChapter" aria-label={data.reference}>
-          <p className="muted readerSelectionHint">Select a verse to explore notes and study tools.</p>
+          <p className="muted readerSelectionHint">Select a verse to study · j/k step verses · [ / ] chapters · / quick jump</p>
           <div className="paragraphList scriptureText readerScripture" dir={data.source.direction} lang={data.source.languageIso}>
             {groups.map((group, index) => (
               <p className="paragraphText" key={`${group.paragraph}-${index}`}>

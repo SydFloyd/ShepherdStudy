@@ -5,9 +5,12 @@ import { usePathname } from "next/navigation";
 import { signOut } from "next-auth/react";
 import { MouseEvent as ReactMouseEvent, useEffect, useRef, useState } from "react";
 
+import { DisplayPreferencesMenu } from "@/components/display-preferences-menu";
+import { useQuickJump } from "@/components/quick-jump-palette";
 import { useAuthStatus } from "@/hooks/use-auth-status";
 
 export function Nav() {
+  const { open: openQuickJump } = useQuickJump();
   const { status } = useAuthStatus();
   const pathname = usePathname();
   const isAuthenticated = status === "authenticated";
@@ -75,6 +78,10 @@ export function Nav() {
       <Link href="/" className="brand">
         <span className="brandText">{"\u2020"} ShepherdStudy</span>
       </Link>
+      <div className="navReadingTools">
+        <button type="button" className="navJumpButton" aria-label="Quick jump (Ctrl+K or /)" onClick={openQuickJump}>Jump</button>
+        <div className="navDesktopDisplay"><DisplayPreferencesMenu /></div>
+      </div>
       <div className="navMobileMenu" ref={mobileMenuRef}>
         <button
           type="button"
@@ -90,6 +97,7 @@ export function Nav() {
         </button>
         {mobileMenuOpen ? (
           <div className="navMobileDropdown" role="menu">
+            <DisplayPreferencesMenu />
             <Link href="/read" className={navLinkClass("/read")} role="menuitem">Read</Link>
             <Link
               href={studyHref}

@@ -10,7 +10,7 @@ import "./globals.css";
 
 export const metadata: Metadata = {
   title: "ShepherdStudy",
-  description: "Personalized Bible study companion with OpenAI recommendations.",
+  description: "Scripture-first Bible study with multi-translation search, parallel comparison, original-language interlinear, lexicon, and Knowledge Tree.",
   icons: {
     icon: "/branding/shepherdstudy_small.png",
     shortcut: "/branding/shepherdstudy_small.png",
