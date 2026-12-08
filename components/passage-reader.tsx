@@ -14,6 +14,7 @@ import { useQuickJump } from "@/components/quick-jump-palette";
 import { useReadingBookmarks } from "@/hooks/use-reading-state";
 import { isOldTestamentBook, type BibleSourceInfo } from "@/lib/bible";
 import { BIBLE_BOOKS, getAdjacentChapter, getBibleBook, type BibleBook } from "@/lib/bible-books";
+import { splitHighlightSegments, type HighlightSegment } from "@/lib/bible-search-query";
 import { isEditableTarget } from "@/lib/keyboard-navigation";
 import { saveLastRead, toggleBookmark } from "@/lib/reading-bookmarks";
 import { buildPassagePath, tokenizeScriptureReferences } from "@/lib/scripture";
@@ -347,6 +348,11 @@ export function PassageReader({ book, chapter, data, parallelData, parallelTrans
   const { isOpen: quickJumpOpen } = useQuickJump();
   const [selectedVerse, setSelectedVerse] = useState<ReaderVerse | null>(null);
   const [selectedColumn, setSelectedColumn] = useState(0);
+  const [findOpen, setFindOpen] = useState(false);
+  const [findQuery, setFindQuery] = useState("");
+  const findId = useId();
+  const findButton = useRef<HTMLButtonElement>(null);
+  const findInput = useRef<HTMLInputElement>(null);
   const verseElements = useRef(new Map<number, HTMLSpanElement>());
   const parallelVerseElements = useRef(new Map<number, HTMLSpanElement>());
   const selectedNumber = useRef<number | null>(null);
@@ -365,7 +371,39 @@ export function PassageReader({ book, chapter, data, parallelData, parallelTrans
   const primaryByVerse = useMemo(() => new Map(data.verses.map((verse) => [verse.verse, verse])), [data.verses]);
   const parallelByVerse = useMemo(() => new Map(parallelData?.verses.map((verse) => [verse.verse, verse])), [parallelData]);
   const verseNumbers = useMemo(() => Array.from(new Set([...primaryByVerse.keys(), ...parallelByVerse.keys()])).sort((a, b) => a - b), [primaryByVerse, parallelByVerse]);
-  const navigableVerses = useMemo(() => verseNumbers.map((number) => primaryByVerse.get(number) ?? parallelByVerse.get(number)!), [verseNumbers, primaryByVerse, parallelByVerse]);
+  const findTerm = findQuery.trim();
+  const findMatches = useMemo(() => {
+    if (!findTerm) return null;
+    const segments = new Map<ReaderVerse, HighlightSegment[]>();
+    const numbers = new Set<number>();
+    for (const verse of [...data.verses, ...(parallelData?.verses ?? [])]) {
+      const parts = splitHighlightSegments(verse.text.trim(), [findTerm], { mode: "smart" });
+      if (!parts.some((part) => part.highlight)) continue;
+      segments.set(verse, parts);
+      numbers.add(verse.verse);
+    }
+    return { segments, numbers };
+  }, [data.verses, parallelData?.verses, findTerm]);
+  const visibleVerseNumbers = useMemo(() => findMatches ? verseNumbers.filter((number) => findMatches.numbers.has(number)) : verseNumbers,
+    [findMatches, verseNumbers]);
+  const navigableVerses = useMemo(() => visibleVerseNumbers.map((number) => primaryByVerse.get(number) ?? parallelByVerse.get(number)!),
+    [visibleVerseNumbers, primaryByVerse, parallelByVerse]);
+
+  function renderVerseText(verse: ReaderVerse) {
+    return findMatches?.segments.get(verse)?.map((part, index) => part.highlight
+      ? <mark key={index}>{part.text}</mark> : part.text) ?? verse.text.trim();
+  }
+
+  const closeFind = useCallback(() => {
+    setFindOpen(false);
+    setFindQuery("");
+    findButton.current?.focus();
+  }, []);
+
+  useEffect(() => {
+    if (findOpen) findInput.current?.focus();
+  }, [findOpen]);
+
   function changeParallel(value?: string) {
     const query = new URLSearchParams(searchParams.toString());
     if (value && value !== translation) query.set("parallel", value);
@@ -380,7 +418,13 @@ export function PassageReader({ book, chapter, data, parallelData, parallelTrans
   useEffect(() => {
     function onKeyDown(event: KeyboardEvent) {
       if (event.defaultPrevented || event.isComposing || event.ctrlKey || event.metaKey || event.altKey ||
-        quickJumpOpen || isEditableTarget(event.target) || document.querySelector(".displayMenuPopover")) return;
+        quickJumpOpen || document.querySelector(".displayMenuPopover")) return;
+      if (event.key === "Escape" && findOpen && !selectedVerse) {
+        event.preventDefault();
+        closeFind();
+        return;
+      }
+      if (isEditableTarget(event.target)) return;
       if (event.target instanceof Element && event.target.closest("form") && event.target.closest('button, a, [role="button"], [role="link"]')) return;
       if (event.key === "[" || event.key === "]") {
         const adjacent = getAdjacentChapter(book, chapter);
@@ -413,10 +457,12 @@ export function PassageReader({ book, chapter, data, parallelData, parallelTrans
     }
     document.addEventListener("keydown", onKeyDown);
     return () => document.removeEventListener("keydown", onKeyDown);
-  }, [book, chapter, navigableVerses, primaryByVerse, parallelByVerse, selectedColumn, translation, parallelTranslation, quickJumpOpen, router]);
+  }, [book, chapter, navigableVerses, primaryByVerse, parallelByVerse, selectedColumn, selectedVerse, translation, parallelTranslation,
+    quickJumpOpen, router, findOpen, closeFind]);
 
   const groups: Array<{ paragraph: number; verses: ReaderVerse[] }> = [];
   for (const verse of data.verses) {
+    if (findMatches && !findMatches.numbers.has(verse.verse)) continue;
     const last = groups[groups.length - 1];
     if (last?.paragraph === verse.paragraph) last.verses.push(verse);
     else groups.push({ paragraph: verse.paragraph, verses: [verse] });
@@ -436,16 +482,40 @@ export function PassageReader({ book, chapter, data, parallelData, parallelTrans
             {translation !== originalTranslation && parallelTranslation !== originalTranslation ? <button type="button" className="secondary" onClick={() => changeParallel(originalTranslation)}>
               {originalTranslation === "uhb" ? "Original Hebrew (UHB)" : "Original Greek (UGNT)"}
             </button> : null}
+            <button type="button" className="secondary" ref={findButton} aria-expanded={findOpen}
+              aria-controls={findOpen ? findId : undefined} onClick={() => findOpen ? closeFind() : setFindOpen(true)}>Find in chapter</button>
           </div>
         </header>
         <ChapterNavigation book={book} chapter={chapter} translation={translation} parallelTranslation={parallelTranslation} position="top" />
         <article className="card readerChapter" aria-label={data.reference}>
+          {findOpen ? <form className="chapterFind" role="search" id={findId} aria-label="Find in chapter"
+            onSubmit={(event) => event.preventDefault()}
+            onKeyDown={(event) => {
+              if (event.key !== "Escape" || event.nativeEvent.isComposing) return;
+              event.preventDefault();
+              event.stopPropagation();
+              closeFind();
+            }}>
+            <label className="srOnly" htmlFor={`${findId}-input`}>Find in chapter</label>
+            <input id={`${findId}-input`} type="search" ref={findInput} value={findQuery} maxLength={160} placeholder="Word or phrase"
+              onChange={(event) => {
+                setFindQuery(event.target.value);
+                setSelectedVerse(null);
+                selectedNumber.current = null;
+              }} />
+            <button type="button" className="secondary" disabled={!findQuery} onClick={() => {
+              setFindQuery("");
+              findInput.current?.focus();
+            }}>Clear</button>
+            <p className="muted" role="status">{findMatches
+              ? `${visibleVerseNumbers.length} matching verse${visibleVerseNumbers.length === 1 ? "" : "s"} in this chapter` : ""}</p>
+          </form> : null}
           <p className="muted readerSelectionHint">Select a verse to study · j/k step verses · [ / ] chapters · / quick jump</p>
           {parallelError ? <p role="status" className="parallelChapterError">Parallel chapter unavailable: {parallelError}</p> : null}
           {parallelData ? <div className="parallelChapterGrid readerScripture" aria-label="Side-by-side parallel chapter">
             <div className="parallelColumnHeading" dir={data.source.direction} lang={data.source.languageIso}>{data.translationName}</div>
             <div className="parallelColumnHeading" dir={parallelData.source.direction} lang={parallelData.source.languageIso}>{parallelData.translationName}</div>
-            {verseNumbers.map((number) => <div className="parallelVersePair" key={number} data-verse={number}>
+            {visibleVerseNumbers.map((number) => <div className="parallelVersePair" key={number} data-verse={number}>
               {[data, parallelData].map((column, columnIndex) => {
                 const verse = (columnIndex === 0 ? primaryByVerse : parallelByVerse).get(number);
                 const highlighted = highlightRange && number >= highlightRange.start && number <= highlightRange.end;
@@ -462,7 +532,7 @@ export function PassageReader({ book, chapter, data, parallelData, parallelTrans
                     aria-label={`${book} ${chapter}:${number} (${column.translationName}): ${verse.text.trim()}`}
                     aria-expanded={selected} aria-controls={selected ? "verse-study-drawer" : undefined}
                     onClick={selectVerse} onKeyDown={(event) => { if (event.key === "Enter" || event.key === " ") { event.preventDefault(); selectVerse(); } }}>
-                    <span className="verseNumber">{number}</span>{" "}{verse.text.trim()}
+                    <span className="verseNumber">{number}</span>{" "}{renderVerseText(verse)}
                     {verse.notes.length ? <sup className="noteCounter" aria-label={`${verse.notes.length} notes`}>·</sup> : null}
                   </span> : <span className="muted">Verse {number} is unavailable in this edition.</span>}
                 </div>;
@@ -484,7 +554,7 @@ export function PassageReader({ book, chapter, data, parallelData, parallelTrans
                       onClick={selectVerse} onKeyDown={(event) => {
                         if (event.key === "Enter" || event.key === " ") { event.preventDefault(); selectVerse(); }
                       }}>
-                      <span className="verseNumber">{verse.verse}</span>{" "}{verse.text.trim()}
+                      <span className="verseNumber">{verse.verse}</span>{" "}{renderVerseText(verse)}
                       {verse.notes.length ? <sup className="noteCounter" aria-label={`${verse.notes.length} notes`}>·</sup> : null}
                     </span>{" "}
                   </span>;

@@ -26,7 +26,8 @@ function hit(): SearchVerseHit {
     text: "I am the good shepherd. The good shepherd lays down his life for the sheep.", source: webSource, matchedTranslations: ["web"], ...links("John 10:11") };
 }
 function keywordPayload(translation: string): BibleSearchResponse {
-  return { mode: "text", query: "shepherd", terms: ["shepherd"], match: "substring", section: "all", total: 1, page: 1, pageSize: 20, hits: [hit()],
+  return { mode: "text", query: "shepherd", terms: ["shepherd"], match: "smart", section: "all", total: 1, page: 1, pageSize: 20, hits: [hit()],
+    relatedNeighborhoods: [],
     summary: { ot: 0, nt: 1, books: [{ book: "John", bookOrder: 43, count: 1 }] },
     ...(translation.startsWith("dbs:") || translation === "esv" ? { notice: fallbackNotice } : {}) };
 }
@@ -34,9 +35,10 @@ async function mockSearch(page: Page) {
   await page.route("**/api/bible/search?**", (route) => {
     const params = new URL(route.request().url()).searchParams;
     const query = params.get("q");
+    const matchParam = params.get("match");
+    const match = matchParam === "word" || matchParam === "substring" ? matchParam : "smart";
     let payload: BibleSearchResponse;
     if (query === "son") {
-      const match = params.get("match") === "word" ? "word" : "substring";
       const section = params.get("section") === "gospels" ? "gospels" : "all";
       const john = { ...hit(), text: "His Son went to the prison." };
       const isaiah = { ...hit(), book: "Isaiah", bookOrder: 23, chapter: 9, verse: 6, reference: "Isaiah 9:6",
@@ -44,7 +46,22 @@ async function mockSearch(page: Page) {
       const book = params.get("book");
       const hits = [isaiah, john].filter((verse) => (section === "all" || verse.bookOrder >= 40) && (!book || verse.book === book));
       payload = { mode: "text", query, terms: [query], match, section, total: hits.length, page: 1, pageSize: 25, hits,
+        relatedNeighborhoods: [],
         summary: { ot: 1, nt: 1, books: [{ book: "Isaiah", bookOrder: 23, count: 1 }, { book: "John", bookOrder: 43, count: 1 }] } };
+    } else if (query === "brother in sin") {
+      const matthew = { ...hit(), book: "Matthew", bookOrder: 40, chapter: 18, verse: 15, reference: "Matthew 18:15",
+        text: "If your brother sins against you, go, show him his fault between you and him alone.", ...links("Matthew 18:15") };
+      const john = { ...hit(), book: "1 John", bookOrder: 62, chapter: 5, verse: 16, reference: "1 John 5:16",
+        text: "If anyone sees his brother sinning a sin not leading to death, he shall ask.", ...links("1 John 5:16") };
+      const genesis = { ...hit(), book: "Genesis", bookOrder: 1, chapter: 27, verse: 35, reference: "Genesis 27:35",
+        text: "Your brother came with deceit, and has taken away your blessing.", ...links("Genesis 27:35") };
+      const hits = match === "word" ? [] : match === "substring" ? [genesis, matthew, john] : [matthew, john];
+      payload = { mode: "text", query, match, section: "all", total: hits.length, page: 1, pageSize: 25, hits,
+        terms: match === "smart" ? ["brother", "sin"] : ["brother", "in", "sin"],
+        ...(match === "smart" ? { ignoredStopWords: ["in"] } : {}),
+        relatedNeighborhoods: [{ id: "nt-repentance", label: "Repentance and Forgiveness" }],
+        summary: { ot: hits.filter((verse) => verse.bookOrder <= 39).length, nt: hits.filter((verse) => verse.bookOrder >= 40).length,
+          books: hits.map(({ book, bookOrder }) => ({ book, bookOrder, count: 1 })) } };
     } else if (query === "G26") {
       payload = { mode: "strong", strongMatch: { strong: "G26", lemma: "ἀγάπη", transliteration: "agápē", definition: "Love, affection, benevolence.", occurrenceCount: 116, analyticsHref: "/word-analytics?query=G26", samples: [hit()] } };
     } else if (query === "John 3:16" || query === "1 Cor 10:13") {
@@ -160,16 +177,16 @@ test("keyword search highlights Scripture and shows attribution and passage acti
   await expect(result.locator(".scriptureAttribution")).toContainText("World English Bible");
 });
 
-test("whole-word search and canonical section facets update the URL and results", async ({ page }) => {
+test("match modes and canonical section facets update the URL and results", async ({ page }) => {
   await mockSearch(page);
-  await page.goto("/search?q=son&book=John");
+  await page.goto("/search?q=son&book=John&match=substring");
   const john = page.locator(".searchVerseResult").filter({ has: page.getByRole("heading", { name: "John 10:11" }) });
   await expect(john.locator("mark")).toHaveText(["Son", "son"]);
 
-  const wholeWord = page.getByRole("checkbox", { name: "Whole words only" });
-  await wholeWord.check();
+  const match = page.getByRole("combobox", { name: "Match" });
+  await match.selectOption({ label: "Exact words" });
   await expect(page).toHaveURL(/match=word/);
-  await expect(wholeWord).toBeChecked();
+  await expect(match).toHaveValue("word");
   await expect(john.locator("mark")).toHaveText(["Son"]);
   await expect(john.locator(".searchVerseText")).toContainText("prison");
 
@@ -186,9 +203,80 @@ test("whole-word search and canonical section facets update the URL and results"
 
   await page.getByRole("link", { name: "Clear filters" }).click();
   await expect(page).toHaveURL("/search?q=son&page=1");
-  await expect(wholeWord).not.toBeChecked();
+  await expect(match).toHaveValue("smart");
   await expect(page.locator(".searchVerseResult")).toHaveCount(2);
 });
+
+test("smart search highlights word forms and keeps neighborhood links available with zero exact hits", async ({ page }) => {
+  await mockSearch(page);
+  await page.goto("/search");
+  await searchFor(page, "brother in sin");
+  const match = page.getByRole("combobox", { name: "Match" });
+  await expect(match).toHaveValue("smart");
+  await expect(page.getByRole("status").filter({ hasText: "matching verses" })).toContainText("Ignored common word “in”");
+  await expect(page.locator(".searchVerseText mark")).toHaveText(["brother", "sins", "brother", "sinning", "sin"]);
+  await expect(page.getByRole("heading", { name: "Genesis 27:35" })).toHaveCount(0);
+  const neighborhoods = page.getByRole("complementary", { name: "Related Meaning Neighborhoods" });
+  await expect(neighborhoods.getByRole("link", { name: "Repentance and Forgiveness" })).toHaveAttribute("href", "/explore?node=nt-repentance");
+  await expect(neighborhoods.getByRole("link", { name: /Private AI Study/ })).toHaveAttribute("href", "/study?prompt=brother+in+sin");
+
+  await match.selectOption({ label: "Exact words" });
+  await expect(match).toHaveValue("word");
+  await expect(page).toHaveURL(/match=word/);
+  await expect(page.getByText("No verses match these terms and filters.", { exact: false })).toBeVisible();
+  await expect(neighborhoods).toBeVisible();
+  await expect(page.getByText("Ignored common word", { exact: false })).toHaveCount(0);
+
+  await match.selectOption({ label: "Contains text" });
+  await expect(match).toHaveValue("substring");
+  await expect(page).toHaveURL(/match=substring/);
+  const genesis = page.locator(".searchVerseResult").filter({ has: page.getByRole("heading", { name: "Genesis 27:35" }) });
+  await expect(genesis.locator("mark")).toHaveText(["brother", "sin"]);
+  await page.goBack();
+  await expect(match).toHaveValue("word");
+  await expect(page.locator(".searchVerseResult")).toHaveCount(0);
+});
+
+for (const parallel of [false, true]) {
+  test(`find in chapter filters and highlights John 1 in ${parallel ? "parallel" : "single-column"} view`, async ({ page }) => {
+    await page.goto(`/passage/john/1?translation=web${parallel ? "&parallel=kjv" : ""}`, { waitUntil: "networkidle" });
+    const toggle = page.getByRole("button", { name: "Find in chapter" });
+    const reader = page.getByRole("article", { name: "John 1" });
+    const find = reader.getByRole("search", { name: "Find in chapter" });
+    const input = find.getByRole("searchbox");
+    const requests: string[] = [];
+    page.on("request", (request) => {
+      const url = new URL(request.url());
+      if (["fetch", "xhr"].includes(request.resourceType()) && !url.searchParams.has("_rsc")) {
+        requests.push(request.url());
+      }
+    });
+
+    await toggle.click();
+    await expect(input).toBeFocused();
+    await input.fill(parallel ? "through" : "thing");
+    await expect(find.getByRole("status")).toHaveText("1 matching verse in this chapter");
+    await expect(reader.locator("mark")).toHaveText([parallel ? "through" : "things"]);
+    await expect(reader.locator("#verse-1")).toHaveCount(0);
+    await expect(reader.locator("#verse-3")).toBeVisible();
+    if (parallel) await expect(reader.locator("#parallel-verse-3")).toBeVisible();
+
+    await input.fill("zzznomatch");
+    await expect(find.getByRole("status")).toHaveText("0 matching verses in this chapter");
+    await find.getByRole("button", { name: "Clear" }).click();
+    await expect(input).toHaveValue("");
+    await expect(reader.locator("#verse-1")).toBeVisible();
+
+    await input.fill("beginning");
+    await expect(find.getByRole("status")).toHaveText("2 matching verses in this chapter");
+    await input.press("Escape");
+    await expect(toggle).toBeFocused();
+    await expect(toggle).toHaveAttribute("aria-expanded", "false");
+    await expect(find).toHaveCount(0);
+    await expect(reader.locator("#verse-3")).toBeVisible();
+    expect(requests).toEqual([]);
+  });
+}
 
 test("remote keyword deep links display the graceful local fallback notice", async ({ page }) => {
   await mockSearch(page);

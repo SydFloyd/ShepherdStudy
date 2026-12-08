@@ -2039,26 +2039,10 @@ button:disabled {
 
 .searchFilters {
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 240px)) auto;
+  grid-template-columns: repeat(3, minmax(0, 240px));
   align-items: end;
   gap: 16px;
   margin-top: 8px;
-}
-
-.searchFilters .searchWholeWord {
-  display: flex;
-  align-items: center;
-  min-height: 42px;
-  width: fit-content;
-  color: var(--ink);
-  cursor: pointer;
-}
-
-.searchWholeWord input {
-  width: 1.1rem;
-  height: 1.1rem;
-  margin: 0;
-  accent-color: var(--accent);
 }
 
 .searchActiveFilters {
@@ -2092,6 +2076,26 @@ button:disabled {
 
 .searchResultCount {
   margin: 0;
+}
+
+.searchNeighborhoods.card {
+  padding-block: 14px;
+}
+
+.searchNeighborhoods h2 {
+  margin: 0;
+  font-size: 1rem;
+}
+
+.searchNeighborhoods ul {
+  list-style: none;
+  margin: 8px 0;
+  padding: 0;
+}
+
+.searchNeighborhoods > a {
+  font-size: 0.87rem;
+  text-decoration: underline;
 }
 
 .searchResultHeading,
@@ -2135,7 +2139,8 @@ button:disabled {
   line-height: 1.85;
 }
 
-.searchVerseResult mark {
+.searchVerseResult mark,
+.readerVerse mark {
   background: var(--highlight);
   color: inherit;
   padding: 1px 0;
@@ -3128,6 +3133,16 @@ button:disabled {
 
 .readerVersionControls { justify-content: flex-end; }
 .readerVersionControls .passageVersionSelect { flex: 1 1 190px; min-width: 0; }
+.chapterFind {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  margin-block-end: 12px;
+}
+.chapterFind input { flex: 1 1 12rem; min-width: 0; max-width: 22rem; }
+.chapterFind button { width: auto; }
+.chapterFind p { margin: 0; font-size: 0.88rem; }
 .wordLensModeBar { margin-block: 14px; }
 .interlinearModeBadge, .parallelVerseLabel {
   font-size: 0.75rem;
@@ -4293,7 +4308,7 @@ input::placeholder, textarea::placeholder { color: var(--muted); opacity: 1; }
   .nav, .footer, .chapterNavigation, .verseStudyDrawer, .readerSelectionHint,
   .quickJumpBackdrop, .displayMenuPopover, .scriptureActions, .compareToolbar,
   .compareTranslationControls, .compareNavHeaderRow, .compareCopyControls, .passageVersionSelect,
-  .wordLensSearchForm, .wordLensJumpRow, .lexiconPeek, .wordLensViewToggle, .wordAnalyticsPager, .searchPagination,
+  .wordLensSearchForm, .wordLensJumpRow, .lexiconPeek, .wordLensViewToggle, .wordAnalyticsPager, .searchPagination, .chapterFind,
   .semanticPagination, .mapToolbar, .exploreViewToggle, .studyPreviewActions,
   .memorizeTabs, .memorizeTestControls, form, button { display: none !important; }
   .shell, .main, .readerMain { max-width: none; width: 100%; padding: 0; margin: 0; }

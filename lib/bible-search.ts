@@ -4,8 +4,13 @@ import { getBookOrderByName, getLocalBibleVersion, toBibleSourceInfo } from "@/l
 import type { BibleSourceInfo } from "@/lib/bible";
 import { resolveBibleBookCandidates } from "@/lib/bible";
 import { resolvePassageFromBible } from "@/lib/bible-provider";
-import { BIBLE_SECTIONS, LOCAL_SEARCH_TRANSLATIONS, parseBibleSearchQuery } from "@/lib/bible-search-query";
-import type { BibleSearchInput } from "@/lib/bible-search-query";
+import {
+  BIBLE_SECTIONS, LOCAL_SEARCH_TRANSLATIONS, escapeSearchRegex, isExactSmartTerm, parseBibleSearchQuery,
+  resolveSmartSearchClauses, smartWordSearchTerms
+} from "@/lib/bible-search-query";
+import type { BibleSearchInput, BibleSearchTerm } from "@/lib/bible-search-query";
+import { searchKnowledgeTree } from "@/lib/knowledge-tree";
+import type { KnowledgeTreeMatch } from "@/lib/knowledge-tree-contract";
 import { prisma } from "@/lib/prisma";
 import { buildPassagePath } from "@/lib/scripture";
 import { extractStrongCandidates } from "@/lib/strongs";
@@ -27,6 +32,7 @@ export type BookSearchCount = { book: string; bookOrder: number; count: number }
 export type BibleSearchResponse =
   | { mode: "text"; query: string; terms: string[]; match: BibleSearchInput["match"]; section: BibleSearchInput["section"];
       total: number; page: number; pageSize: number; hits: SearchVerseHit[];
+      ignoredStopWords?: string[]; relatedNeighborhoods: Array<Pick<KnowledgeTreeMatch, "id" | "label">>;
       summary: { ot: number; nt: number; books: BookSearchCount[] }; notice?: string }
   | { mode: "reference"; directReference: {
       reference: string; translation: string; translationName: string; source: BibleSourceInfo;
@@ -60,18 +66,21 @@ function isLocalSearchTranslation(translation: string): translation is (typeof L
   return (LOCAL_SEARCH_TRANSLATIONS as readonly string[]).includes(translation);
 }
 
-function escapePostgresRegex(term: string) {
-  return term.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-}
-
-function textMatch(term: string, match: BibleSearchInput["match"], excluded = false) {
-  if (match === "word") {
-    const pattern = `\\y${escapePostgresRegex(term)}\\y`;
+function textMatch(term: BibleSearchTerm, match: BibleSearchInput["match"], excluded = false) {
+  if (match === "substring") {
+    const position = Prisma.sql`strpos(lower("text"), lower(${term.text}))`;
+    return excluded ? Prisma.sql`${position} = 0` : Prisma.sql`${position} > 0`;
+  }
+  if (match === "word" || isExactSmartTerm(term)) {
+    const literal = escapeSearchRegex(term.text);
+    const pattern = `\\y${match === "smart" ? literal.replace(/\s+/g, "\\s+") : literal}\\y`;
     const condition = Prisma.sql`"text" ~* ${pattern}`;
     return excluded ? Prisma.sql`NOT (${condition})` : condition;
   }
-  const position = Prisma.sql`strpos(lower("text"), lower(${term}))`;
-  return excluded ? Prisma.sql`${position} = 0` : Prisma.sql`${position} > 0`;
+  const queries = smartWordSearchTerms(term.text).map((word) => Prisma.sql`plainto_tsquery('english', ${word})`);
+  const tsquery = queries.length === 1 ? queries[0] : Prisma.sql`(${Prisma.join(queries, " || ")})`;
+  const condition = Prisma.sql`to_tsvector('english', "text") @@ ${tsquery}`;
+  return excluded ? Prisma.sql`NOT (${condition})` : condition;
 }
 
 const LOCAL_SEARCH_FALLBACK_NOTICE =
@@ -125,11 +134,13 @@ export async function searchBible(input: BibleSearchInput): Promise<BibleSearchR
   const translations: string[] = input.translation === "all"
     ? [...LOCAL_SEARCH_TRANSLATIONS]
     : [isLocalSearchTranslation(input.translation) ? input.translation : "web"];
-  const include = query.includeGroups.map((group) => {
+  const smart = input.match === "smart" ? resolveSmartSearchClauses(query) : null;
+  const clauses = smart ?? query;
+  const include = clauses.includeGroups.map((group) => {
     const alternatives = group.map((term) => textMatch(term, input.match));
     return Prisma.sql`(${Prisma.join(alternatives, " OR ")})`;
   });
-  const exclude = query.excludeTerms.map((term) => textMatch(term, input.match, true));
+  const exclude = clauses.excludeTerms.map((term) => textMatch(term, input.match, true));
   const base = Prisma.join([Prisma.sql`"translation" IN (${Prisma.join(translations)})`, ...include, ...exclude], " AND ");
   // Count distinct canonical locations, not translation rows. Facets intentionally retain all
   // books/testaments so a reader can move between filters without losing the other counts.
@@ -163,7 +174,9 @@ export async function searchBible(input: BibleSearchInput): Promise<BibleSearchR
     const key = `${row.bookOrder}:${row.chapter}:${row.verse}`;
     grouped.set(key, [...(grouped.get(key) ?? []), row]);
   }
-  return { mode: "text", query: input.q, terms: query.terms, match: input.match, section: input.section,
+  return { mode: "text", query: input.q, terms: clauses.terms, match: input.match, section: input.section,
+    ...(smart?.ignoredStopWords.length ? { ignoredStopWords: smart.ignoredStopWords } : {}),
+    relatedNeighborhoods: searchKnowledgeTree(input.q, 3).map(({ id, label }) => ({ id, label })),
     total, page: input.page, pageSize: input.pageSize,
     hits: Array.from(grouped.values(), (matches) => {
       matches.sort((a, b) => translations.indexOf(a.translation) - translations.indexOf(b.translation));

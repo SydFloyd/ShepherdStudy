@@ -16,6 +16,16 @@ export const BIBLE_SECTIONS = {
   revelation: { label: "Revelation", minBookOrder: 66, maxBookOrder: 66 }
 } as const;
 
+export const SMART_STOP_WORDS = new Set([
+  "a", "an", "and", "are", "as", "at", "be", "by", "for", "from", "in", "is", "it", "of", "on", "or", "that", "the", "to", "was", "were", "with"
+]);
+
+export type BibleSearchTerm = { text: string; quoted: boolean };
+
+function positiveTerms(groups: BibleSearchTerm[][]) {
+  return [...new Set(groups.flat().map(({ text }) => text))];
+}
+
 export function parseBibleSearchQuery(query: string) {
   const normalized = query.trim().replace(/[“”]/g, '"');
   const reference = parseScriptureReference(normalized);
@@ -25,16 +35,17 @@ export function parseBibleSearchQuery(query: string) {
   }
 
   const tokens = Array.from(normalized.matchAll(/(-?)"([^"]*)"|[^\s"]+/g), ([token, prefix, phrase]) => {
-    if (token === "OR") return { kind: "or" as const, term: "" };
-    const excluded = phrase === undefined ? token.startsWith("-") : prefix === "-";
-    const term = (phrase ?? (excluded ? token.slice(1) : token)).replace(/\s+/g, " ").trim().toLowerCase();
+    if (token === "OR") return { kind: "or" as const, text: "", quoted: false };
+    const quoted = phrase !== undefined;
+    const excluded = quoted ? prefix === "-" : token.startsWith("-");
+    const text = (phrase ?? (excluded ? token.slice(1) : token)).replace(/\s+/g, " ").trim().toLowerCase();
     const kind = excluded ? "exclude" as const : "include" as const;
-    return { kind, term };
-  }).filter(({ kind, term }) => kind === "or" || /[\p{L}\p{N}]/u.test(term));
+    return { kind, text, quoted };
+  }).filter(({ kind, text }) => kind === "or" || /[\p{L}\p{N}]/u.test(text));
 
-  const includeGroups: string[][] = [];
-  const excludeTerms: string[] = [];
-  for (const [index, { kind, term }] of tokens.entries()) {
+  const includeGroups: BibleSearchTerm[][] = [];
+  const excludeTerms: BibleSearchTerm[] = [];
+  for (const [index, { kind, ...term }] of tokens.entries()) {
     if (kind === "exclude") excludeTerms.push(term);
     if (kind !== "include") continue;
     if (tokens[index - 1]?.kind === "or" && tokens[index - 2]?.kind === "include") {
@@ -43,7 +54,33 @@ export function parseBibleSearchQuery(query: string) {
       includeGroups.push([term]);
     }
   }
-  return { mode: "text" as const, includeGroups, excludeTerms, terms: Array.from(new Set(includeGroups.flat())) };
+  return { mode: "text" as const, includeGroups, excludeTerms, terms: positiveTerms(includeGroups) };
+}
+
+type ParsedTextSearch = Extract<ReturnType<typeof parseBibleSearchQuery>, { mode: "text" }>;
+
+function isSmartStopWord({ text, quoted }: BibleSearchTerm) {
+  return !quoted && SMART_STOP_WORDS.has(text);
+}
+
+export function isExactSmartTerm(term: BibleSearchTerm) {
+  return term.quoted || isSmartStopWord(term);
+}
+
+export function resolveSmartSearchClauses(parsed: ParsedTextSearch) {
+  const stopWordGroups = parsed.includeGroups.filter((group) => group.every(isSmartStopWord));
+  const hasContent = stopWordGroups.length < parsed.includeGroups.length;
+  const includeGroups = hasContent ? parsed.includeGroups.filter((group) => !stopWordGroups.includes(group)) : parsed.includeGroups;
+  const terms = positiveTerms(includeGroups);
+  const wordFormTerms = positiveTerms(includeGroups.map((group) => group.filter((term) => !isExactSmartTerm(term))));
+  return {
+    includeGroups,
+    excludeTerms: parsed.excludeTerms,
+    terms,
+    wordFormTerms,
+    exactTerms: terms.filter((term) => !wordFormTerms.includes(term)),
+    ignoredStopWords: hasContent ? positiveTerms(stopWordGroups) : []
+  };
 }
 
 export const bibleSearchInputSchema = z.object({
@@ -53,7 +90,7 @@ export const bibleSearchInputSchema = z.object({
   translation: z.union([z.literal("all"), bibleTranslationIdSchema]).default("web"),
   testament: z.enum(["all", "ot", "nt"]).default("all"),
   book: z.string().trim().min(1).max(80).optional(),
-  match: z.enum(["substring", "word"]).default("substring"),
+  match: z.enum(["smart", "word", "substring"]).default("smart"),
   section: z.enum(["all", "law", "history", "poetry", "prophets", "gospels", "epistles", "revelation"]).default("all"),
   page: z.coerce.number().int().min(1).max(1_000_000).default(1),
   pageSize: z.coerce.number().int().min(1).max(50).default(25)
@@ -70,14 +107,62 @@ export const bibleSearchInputSchema = z.object({
 export type BibleSearchInput = z.infer<typeof bibleSearchInputSchema>;
 export type HighlightSegment = { text: string; highlight: boolean };
 
-/** Literal matching only. Render segment.text as React text, never as HTML. */
-export function splitHighlightSegments(text: string, terms: readonly string[], options?: { wholeWord?: boolean }): HighlightSegment[] {
-  const escaped = Array.from(new Set(terms.filter(Boolean)))
+// PostgreSQL's English stemmer assigns these related forms different lexemes.
+const SMART_WORD_FAMILIES = [
+  { forms: ["sin", "sins", "sinned", "sinning", "sinner", "sinners", "sinful"], searchTerms: ["sin", "sinner"] },
+  { forms: ["forgive", "forgives", "forgiving", "forgiven", "forgave"], searchTerms: ["forgive", "forgiven", "forgave"] },
+  { forms: ["love", "loves", "loved", "loving", "lover", "lovers"], searchTerms: ["love", "lover"] }
+];
+
+function smartWordFamily(term: string) {
+  return SMART_WORD_FAMILIES.find(({ forms }) => forms.includes(term));
+}
+
+export function smartWordSearchTerms(term: string): readonly string[] {
+  return smartWordFamily(term)?.searchTerms ?? [term];
+}
+
+export function escapeSearchRegex(term: string) {
+  return term.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+function smartWordPattern(term: string) {
+  const family = smartWordFamily(term);
+  if (family) return family.forms.join("|");
+
+  // Restrict suffixes to alphabetic terms so punctuation and non-English words stay literal.
+  const base = term.replace(/([^aeiou])ies$/, "$1y")
+    .replace(/(?:sses|shes|ches|xes|zzes)$/, (ending) => ending.slice(0, -2))
+    .replace(/^([a-z]{2,}[^siu])s$/, "$1");
+  const forms = [term, base, base + "(?:s|es|ed|ing|er|ers|est|ly|ful|ness|less|ment|tion|able)"];
+  if (base.endsWith("e")) forms.push(base.slice(0, -1) + "(?:ed|ing|er|ers|est|able)");
+  if (/^[bcdfghjklmnpqrstvwz]+[aeiou][bcdfgjklmnpqrstvz]$/.test(base)) {
+    forms.push(base + base.slice(-1) + "(?:ed|ing|er|ers|est)");
+  }
+  if (/[^aeiou]y$/.test(base)) forms.push(base.slice(0, -1) + "(?:ies|ied|ier|iest|ily|iness)");
+  return [...new Set(forms)].join("|");
+}
+
+/** Render segment.text as React text. */
+export function splitHighlightSegments(text: string, terms: readonly string[], options?: {
+  mode?: BibleSearchInput["match"];
+  wholeWord?: boolean;
+  exactTerms?: readonly string[];
+}): HighlightSegment[] {
+  const mode = options?.mode ?? (options?.wholeWord ? "word" : "substring");
+  const alternatives = [...new Set(terms.filter(Boolean))]
     .sort((a, b) => b.length - a.length)
-    .map((term) => term.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"));
-  if (!escaped.length) return [{ text, highlight: false }];
-  const alternatives = escaped.join("|");
-  const pattern = new RegExp(options?.wholeWord ? `(?<![\\p{L}\\p{N}])(?:${alternatives})(?![\\p{L}\\p{N}])` : alternatives, "giu");
+    .map((term) => {
+      const literal = escapeSearchRegex(term);
+      if (mode !== "smart") return literal;
+      const normalized = term.toLowerCase();
+      if (/^[a-z]{3,}$/.test(normalized) && !SMART_STOP_WORDS.has(normalized) && !options?.exactTerms?.includes(normalized)) {
+        return smartWordPattern(normalized);
+      }
+      return literal.replace(/\s+/g, "\\s+");
+    }).join("|");
+  if (!alternatives) return [{ text, highlight: false }];
+  const pattern = new RegExp(mode === "substring" ? alternatives : `(?<![\\p{L}\\p{N}])(?:${alternatives})(?![\\p{L}\\p{N}])`, "giu");
   const segments: HighlightSegment[] = [];
   let cursor = 0;
   for (const match of text.matchAll(pattern)) {
