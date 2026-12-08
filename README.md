@@ -17,23 +17,54 @@ Its mission principles and non-negotiables are intended to remain unchanged.
 
 ## Features
 
-- Register/login with verified email + password
-- One-time email verification and password recovery through Postmark
-- Submit a passage and optional context
-- Study mode accepts passage-only, prompt-only, or both
-- AI-generated related references + practical applications
-- Clickable references that open chapter view with highlighted verses
-- Fuzzy/alias book matching (e.g. `corinthians`, `corinthans`)
-- Searchable multilingual translation selector across reading and study tools
-- Dynamically loaded Digital Bible Society editions with source attribution
-- On-demand ESV access through Crossway's official API with bounded caching
-- Optional original-language versions: UHB (Hebrew OT), UGNT (Greek NT)
-- Save study sessions for authenticated users
-- Dashboard showing recent sessions
-- Save a verse, contiguous range, or whole chapter for memorization practice
-- Word-level recall scoring, reverse-address flashcards, and cached next-passage suggestions
+- **Scripture-first home (`/`) and reading directory (`/read`)**: begin with a
+  passage, browse all 66 books, or enter a word, Strong's code, or study question.
+  Book aliases such as `1 Cor 10:13` open the canonical chapter. Keyword searches
+  from remote editions use local WEB text.
+- **Chapter reading (`/passage/[book]/[chapter]`)**: Scripture stays primary, with
+  verse highlighting, paragraph structure, footnotes, and a Verse Study Drawer
+  for comparison, original-language study, and related verses.
+- **Explore Scripture by Meaning (`/explore`)**: a Knowledge Tree with 14 regions,
+  70 neighborhoods, and 279 leaf clusters covers all **31,098 indexed verses**.
+  Follow EmbeddingGemma 2 semantic neighbors, browse every member of a leaf, or
+  switch from Tree to the interactive Constellation Map. Bundled measurements
+  power discovery without live embeddings or AI calls. Similarity is an
+  exploratory aid, never doctrinal authority.
+- **Scripture search (`/search`)**: keyword and quoted-phrase search with
+  highlighted matches, testament/book filters, direct-reference cards, and
+  Strong's cards. Full-text and concordance searches use local public-domain
+  English editions, with a notice when a remote selection falls back to WEB.
+- **Parallel comparison (`/compare`)**: compare 2–6 translations with linked
+  word differences in two-column Diff mode or verse-by-verse Parallel mode.
+  Shareable URLs preserve references, translation selections, and view. Each
+  edition retains its attribution and licensing limits.
+- **Dynamic Interlinear (`/word-lens`)**: a single full request populates both
+  full and map caches. Explore Hebrew/Greek tokens aligned to a selected
+  multilingual translation, with keyboard navigation, RTL support, Strong's
+  links, and labeled AI-aligned, lexicon-fallback, or unmapped glosses.
+  Alignment coverage remains visible for human review.
+- **BLB-style Strong's Lexicon & Concordance (`/word-analytics`)**: search English
+  meanings, transliterations such as `chesed`, original words, or Strong's codes.
+  Read definitions, pronunciation, clickable derivation roots, book distribution,
+  morphology statistics, and English verse previews without AI quota use.
+- **Grounded private study (`/study`)**: passage-only, question-only, or combined
+  study requests return assistive suggestions and related Knowledge Tree links.
+  Authenticated users can save and revisit study threads. Weigh every suggestion
+  against Scripture, prayer, and counsel in the local church.
+- **Memorization (`/memorize`)**: save verses, ranges, or chapters; practice written
+  recall and reverse-address flashcards; receive cached next-passage suggestions.
+  Written recall is scored locally without sending answers for AI inference.
+- Searchable multilingual translation pickers, Digital Bible Society editions,
+  bounded on-demand ESV access, UHB/UGNT originals, and source attribution.
+- Verified email/password accounts, Postmark verification and recovery, and
+  optional contributions through hosted Stripe Checkout.
+- Server-configured OpenRouter ZDR and local OpenAI-compatible inference,
+  including vLLM/Ollama on DGX Spark or 2×3090 hosts; resumable Interlinear cache
+  prewarming uses the same server-side configuration.
 
 ## Local setup
+
+Use Node.js 24 or newer (or prefix commands with `mise exec --` when using mise).
 
 1. Install dependencies:
 
@@ -215,15 +246,128 @@ and never sent for inference. Users can still include personal details in their
 own study prompts. Saved study history remains in ShepherdStudy independently
 of provider retention. See `/privacy` for disclosures.
 
-`npm run prewarm:word-lens` calls the application's Word Lens routes, which select
-`getAiModelForTier` using the **running server's** environment. Set
-`PREWARM_BASE_URL` to that app's origin; it is not the inference base URL. No AI
-credentials or provider overrides are passed by the prewarming script.
+## Resumable Interlinear prewarming
+
+Run the app with its Bible/original-language/lexicon data imported and its
+server-side `AI_*` configuration set. The zero-extra-dependency Node.js script
+calls **only `POST /api/word-lens`**: a successful full request already populates
+both full and map caches. Its HTTP body contains only `reference` and
+`translation`; it never sends AI keys, inference URLs, or provider/model overrides.
+`--base-url` names the ShepherdStudy app, not the GPU inference endpoint.
+
+Preview the popular chapter batch offline, without a running server or file writes:
+
+```bash
+node scripts/prewarm-word-lens-cache.mjs --dry-run --preset popular
+```
+
+The popular preset expands Genesis 1, Psalm 23, John 1, and Romans 8 into 127
+verses (381 targets with the default three translations). Chapter expansion uses
+standard English verse boundaries from bundled metadata and works offline for
+all 1,189 chapters. Use full book names; `Psalm` and `Psalms` are both accepted.
+
+Start gently on a local GPU, then increase concurrency to 2–4 after measuring
+capacity on the running inference server. The CLI uses anonymous app routes;
+for a private local batch, configure the running server's existing
+`ANONYMOUS_INTERLINEAR_DAILY_LIMIT` and
+`ANONYMOUS_INTERLINEAR_BURST_PER_MINUTE` to accommodate the planned target count
+and measured GPU throughput. The usual defaults are 20/day and 8/minute, so the
+popular preset needs a larger local allowance or several resumed runs. The
+script does not bypass quotas. Then run:
+
+```bash
+npm run prewarm:word-lens -- --preset popular \
+  --translations web,kjv,asv --concurrency 1 --delay-ms 150 \
+  --checkpoint .cache/interlinear-popular.json \
+  --report .cache/interlinear-quality.json --min-match-ratio 0.8
+```
+
+Rerun the same command to resume. Every successful `reference|translation` pair
+is saved with an atomic checkpoint replacement; failed or interrupted pairs are
+retried on the next run. Ctrl+C stops scheduling work and saves a report when
+requested. A 429 response is retried once using bounded `Retry-After` backoff.
+Failed requests do not stop the remaining batch; a run with failures exits 1.
+Use one process per checkpoint, and a fresh checkpoint when changing the app,
+model, or deliberately rebuilding expired/cleared caches.
+
+Choose specific verses, whole chapters, or combine them with the preset;
+overlapping targets are deduplicated:
+
+```bash
+node scripts/prewarm-word-lens-cache.mjs \
+  --base-url http://localhost:3000 \
+  --references "John 1:1,John 3:16" --chapters "Psalm 23,Romans 8" \
+  --translations web,kjv --checkpoint .cache/interlinear-selected.json
+```
+
+| Flag | Default / behavior |
+| --- | --- |
+| `--base-url <url>` | `PREWARM_BASE_URL` or `http://localhost:3000` |
+| `--translations <csv>` | `PREWARM_TRANSLATIONS` or `web,kjv,asv` |
+| `--references <csv>` | Original 20 starter verses when no targeting flags are supplied |
+| `--chapters <csv>` | Expand full chapters into individual verse requests |
+| `--preset popular` | Genesis 1, Psalm 23, John 1, Romans 8 |
+| `--concurrency <n>` | 1; integer from 1 to 4 |
+| `--delay-ms <n>` | 150; pause between requests per worker |
+| `--checkpoint <file>` | Optional JSON file recording successful pairs and quality measurements |
+| `--report <file>` | Optional JSON summary and failure details |
+| `--min-match-ratio <n>` | 0.8; flag successful verses below this 0–1 threshold for spot-checking |
+| `--dry-run` | Print pending targets, skip completed pairs, and exit without requests or writes |
+| `--help` | Print usage |
+
+Reports include total/cached/generated/failed/pending counts, resumed (`skipped`)
+pairs, average `alignmentSummary.targetMatchRatio`, measured/missing quality
+counts, and low-coverage reference/translation pairs. Successful checkpoint
+measurements are included on resume. Cached/generated describe the original
+successful response; skipped is a separate resume count. Missing measurements
+are excluded from the average. Low coverage invites human review and does not
+by itself fail the batch. Existing server quotas and cache TTLs still apply.
+
+## Testing
+
+```bash
+npm run lint
+npx tsc --noEmit
+npm run test:unit
+npm run test:integration
+node scripts/prewarm-word-lens-cache.mjs --dry-run --preset popular
+npx playwright test --list
+```
+
+Run the browser suite with Chromium installed:
+
+```bash
+npx playwright install chromium
+npm run test:e2e
+```
+
+Playwright starts the local Next.js server automatically (or reuses one on port
+3000). The new `tests/e2e/shepherd-flows.spec.ts` covers homepage routing,
+66-book navigation, keyword/Strong's/reference search, Diff and Parallel
+comparison, the real Knowledge Tree and Constellation Map, leaf pagination,
+lexicon/concordance study, related neighborhoods, and 390×844 mobile navigation
+and overflow. Existing smoke, memorization, and Interlinear tests remain intact.
+
+Browser fixtures intercept DB/AI API routes with `page.route(...)`; no live
+database or AI API key is required. Knowledge Tree responses remain real because
+they use static bundled assets. The homepage reference test stubs its
+server-rendered chapter destination to isolate navigation from database access;
+chapter rendering also has separate integration coverage. Unit tests cover
+prewarmer parsing, dry-run behavior, resume, concurrency, retries, and alignment
+reports. Database concurrency integration tests are opt-in via
+`RUN_POSTGRES_INTEGRATION=1` and require a configured PostgreSQL instance.
 
 ## API endpoints
 
 - `POST /api/register` (requires a `turnstileToken` from the registration widget)
-- `POST /api/study`
+- `POST /api/study` and study thread/history routes
+- `GET /api/bible/search` (keyword, reference, and Strong's lookup)
+- `GET /api/knowledge-tree` (regions, node details, filtering, or `map=1`)
+- `GET /api/bible/related` (semantic neighbors by `ref`, or paginated members by `leaf`)
+- `POST /api/verse-compare` (2–6 translation columns)
+- `POST /api/word-lens` (full Interlinear; fills full + map caches)
+- `POST /api/word-lens/map` (compact alignment reads)
+- `GET /api/word-analytics?mode=lexicon` and `POST /api/word-analytics`
 - `POST /api/donations/checkout` (creates a hosted, one-time Stripe Checkout session)
 - `GET /api/memorize` and authenticated memorization passage/attempt/recommendation routes
 - `GET|POST /api/auth/[...nextauth]`
@@ -249,7 +393,7 @@ credentials or provider overrides are passed by the prewarming script.
   remaining editions retain their catalog order. If the remote catalog is
   temporarily unavailable, a new NASB selection falls back to local WEB.
 - The public-domain import command downloads texts from eBible and loads:
-  - `WEB` (default)
+  - `WEB` (local fallback)
   - `KJV`
   - `ASV`
 - `npm run import:original` downloads and imports:

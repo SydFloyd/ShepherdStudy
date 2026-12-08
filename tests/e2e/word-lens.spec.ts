@@ -70,7 +70,7 @@ for (const [reference, direction] of [["John 1:1", "ltr"], ["Genesis 1:1", "rtl"
 
     const translationRequest = page.waitForRequest((request) => request.url().endsWith("/api/word-lens/map"));
     await page.getByRole("combobox", { name: "Version", exact: true }).fill("King James");
-    await page.getByRole("option").filter({ hasText: "King James Version" }).click();
+    await page.getByRole("listbox", { name: "Version" }).getByRole("option").filter({ hasText: "KJV" }).click();
     expect((await translationRequest).postDataJSON().translation).toBe("kjv");
     await expect(page).toHaveURL(/translation=kjv/);
     await expect(page.locator(".wordLensTransparency")).toContainText("1 AI-aligned to King James Version");
