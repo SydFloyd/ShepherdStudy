@@ -1,7 +1,7 @@
 import { headers } from "next/headers";
 
 import { PassageVersionSelect } from "@/components/passage-version-select";
-import { ScriptureAttribution } from "@/components/scripture-attribution";
+import { PassageReader } from "@/components/passage-reader";
 import {
   BibleSourceInfo,
   bibleTranslationIdSchema,
@@ -11,13 +11,14 @@ import {
 } from "@/lib/bible";
 import { consumeDbsReadRateLimit } from "@/lib/auth-rate-limit";
 import { getChapterFromBible } from "@/lib/bible-provider";
+import { getBibleBook } from "@/lib/bible-books";
+import { EsvDisplayBudget, toEsvDisplaySelection } from "@/lib/esv-compliance";
 import {
   BibleProviderError,
   getBibleProviderPublicError
 } from "@/lib/bible-provider-error";
 import {
   buildPassagePath,
-  isSameBook,
   parseBookSlug,
   parseScriptureReference
 } from "@/lib/scripture";
@@ -209,7 +210,7 @@ export default async function PassagePage({ params, searchParams }: PageProps) {
   const selectedRef = ref ? parseScriptureReference(ref) : null;
   const highlightRange =
     selectedRef &&
-    isSameBook(selectedRef.book, highlightedBook) &&
+    getBibleBook(selectedRef.book)?.name === getBibleBook(highlightedBook)?.name &&
     selectedRef.chapter === chapter
       ? {
           start: selectedRef.verseStart ?? 1,
@@ -217,75 +218,33 @@ export default async function PassagePage({ params, searchParams }: PageProps) {
         }
       : null;
 
-  const paragraphGroups = chapterData.verses.reduce<
-    Array<{
-      paragraph: number;
-      verses: typeof chapterData.verses;
-    }>
-  >((groups, verse) => {
-    const current = groups[groups.length - 1];
-    if (!current || current.paragraph !== verse.paragraph) {
-      groups.push({ paragraph: verse.paragraph, verses: [verse] });
-    } else {
-      current.verses.push(verse);
+  // A parallel ESV quotation shares this page's allowance with the chapter.
+  // If another quotation would exceed it, the drawer points to the verse here.
+  const esvSelection = toEsvDisplaySelection({
+    translation: chapterData.source.translation,
+    source: chapterData.source,
+    reference: chapterData.reference,
+    verses: chapterData.verses
+  });
+  let allowRepeatedEsv = true;
+  if (esvSelection) {
+    try {
+      allowRepeatedEsv = await new EsvDisplayBudget().reserve({
+        ...esvSelection, verseCount: esvSelection.verseCount + 1
+      });
+    } catch {
+      allowRepeatedEsv = false;
     }
-    return groups;
-  }, []);
+  }
 
   return (
-    <section className="grid">
-      <article className="card">
-        <div className="passagePanelHeader">
-          <h1>{chapterData.reference}</h1>
-          <PassageVersionSelect currentValue={chapterData.source.translation} />
-        </div>
-      </article>
-
-      <article className="card">
-        <h2>Chapter text</h2>
-        <div
-          className="paragraphList scriptureText"
-          dir={chapterData.source.direction}
-          lang={chapterData.source.languageIso}
-        >
-          {paragraphGroups.map((group) => (
-            <p className="paragraphText" key={group.paragraph}>
-              {group.verses.map((verse) => {
-                const inRange =
-                  highlightRange &&
-                  verse.verse >= highlightRange.start &&
-                  verse.verse <= highlightRange.end;
-
-                return (
-                  <span
-                    key={verse.verse}
-                    className={inRange ? "verseInline highlightInline" : "verseInline"}
-                  >
-                    <span className="verseNumber">{verse.verse}</span>
-                    {" "}
-                    <span>{verse.text.trim()}</span>
-                    {verse.notes.length > 0 ? (
-                      <sup className="noteCounter">{verse.notes.length}</sup>
-                    ) : null}
-                    {verse.notes.length > 0 ? (
-                      <span className="verseNotes">
-                        {verse.notes.map((note, index) => (
-                          <span key={`${verse.verse}-${note.kind}-${index}`} className="noteItem">
-                            [{note.kind === "crossref" ? "x" : "f"}
-                            {note.caller ? ` ${note.caller}` : ""}] {note.text}
-                          </span>
-                        ))}
-                      </span>
-                    ) : null}
-                    {" "}
-                  </span>
-                );
-              })}
-            </p>
-          ))}
-        </div>
-        <ScriptureAttribution source={chapterData.source} />
-      </article>
-    </section>
+    <PassageReader
+      key={`${highlightedBook}-${chapter}-${chapterData.source.translation}-${ref ?? ""}`}
+      book={highlightedBook}
+      chapter={chapter}
+      data={chapterData}
+      highlightRange={highlightRange}
+      allowRepeatedEsv={allowRepeatedEsv}
+    />
   );
 }

@@ -7,8 +7,9 @@ Quick operational reference for local development, deploys, and production check
 - `DATABASE_URL`
 - `NEXTAUTH_SECRET`
 - `NEXTAUTH_URL`
-- `OPENAI_API_KEY`
-- `OPENAI_MODEL` (default: `gpt-4.1-mini`)
+- `AI_PROVIDER`, `AI_BASE_URL`, `AI_MODEL`, `AI_ZDR_REQUIRED` (see README privacy-first examples)
+- `AI_API_KEY` (optional for local inference)
+- Legacy `OPENAI_*` is supported only when all `AI_*` settings are absent
 - `STUDY_DAILY_LIMIT`
 - `INTERLINEAR_DAILY_LIMIT`
 - `STUDY_BURST_PER_MINUTE`

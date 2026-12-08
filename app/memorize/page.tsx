@@ -8,6 +8,7 @@ import { TranslationPicker } from "@/components/translation-picker";
 import { useAuthStatus } from "@/hooks/use-auth-status";
 import {
   BibleSourceInfo,
+  bibleTranslationIdSchema,
   DEFAULT_BIBLE_TRANSLATION,
   getLocalBibleVersion,
   getTranslationLabel,
@@ -21,6 +22,7 @@ import {
   type RecallToken
 } from "@/lib/memorization-recall";
 import { parseJsonSafe } from "@/lib/study-client-utils";
+import { parseScriptureReference } from "@/lib/scripture";
 
 type Passage = {
   id: string;
@@ -287,7 +289,8 @@ export default function MemorizePage() {
       return;
     }
 
-    setPreferredTranslation(payload.preferredTranslation);
+    const linkedTranslation = bibleTranslationIdSchema.safeParse(new URLSearchParams(window.location.search).get("translation"));
+    setPreferredTranslation(linkedTranslation.success ? linkedTranslation.data : payload.preferredTranslation);
     setPassages(payload.passages);
     setRecommendations(payload.recommendations);
     setRecommendationsStale(payload.recommendationsStale);
@@ -298,6 +301,14 @@ export default function MemorizePage() {
     );
     setIsLoading(false);
   }, [refreshAuth]);
+
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    const reference = params.get("ref");
+    if (reference && parseScriptureReference(reference)) setReferenceInput(reference);
+    const linkedTranslation = bibleTranslationIdSchema.safeParse(params.get("translation"));
+    if (linkedTranslation.success) setPreferredTranslation(linkedTranslation.data);
+  }, []);
 
   useEffect(() => {
     if (status === "unauthenticated") {

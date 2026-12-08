@@ -1,0 +1,183 @@
+import type { Prisma } from "@prisma/client";
+import { DatabaseSync } from "node:sqlite";
+
+import { resolvedPassage, searchVerse } from "../helpers/scripture-fixtures";
+
+const mocks = vi.hoisted(() => ({ raw: vi.fn(), words: vi.fn(), verses: vi.fn(), lexicon: vi.fn(), resolve: vi.fn() }));
+vi.mock("@/lib/prisma", () => ({ prisma: { $queryRaw: mocks.raw, bibleWord: { findMany: mocks.words },
+  bibleVerse: { findMany: mocks.verses }, bibleLexicon: { findUnique: mocks.lexicon } } }));
+vi.mock("@/lib/bible-provider", () => ({ resolvePassageFromBible: mocks.resolve }));
+
+import { bibleSearchInputSchema, parseBibleSearchQuery, searchBible, splitHighlightSegments } from "@/lib/bible-search";
+
+beforeEach(() => { Object.values(mocks).forEach((mock) => mock.mockReset()); });
+
+describe("Bible search query parsing", () => {
+  it.each(["John 3:16", "Ps 23:1-6", "1 Cor 13"])("detects reference %s", (query) => {
+    expect(parseBibleSearchQuery(query).mode).toBe("reference");
+  });
+  it.each([["G26", "G26"], ["g0026", "G26"], ["h2617", "H2617"]])("normalizes %s", (query, strong) => {
+    expect(parseBibleSearchQuery(query)).toMatchObject({ mode: "strong", strong });
+  });
+  it("keeps exact phrases together and combines them with AND keywords", () => {
+    expect(parseBibleSearchQuery('“good shepherd” life')).toEqual({ mode: "text", terms: ["good shepherd", "life"] });
+    expect(parseBibleSearchQuery("Love faith LOVE")).toEqual({ mode: "text", terms: ["love", "faith"] });
+    expect(parseBibleSearchQuery('"fear not" "with you"')).toEqual({ mode: "text", terms: ["fear not", "with you"] });
+  });
+  it("does not mistake a keyword containing a Strong's code for a code lookup", () => {
+    expect(parseBibleSearchQuery("G26 love").mode).toBe("text");
+  });
+  it("validates defaults, bounds, term count, control characters, and local search scope", () => {
+    expect(bibleSearchInputSchema.parse({ q: "  love\u0000faith  " })).toEqual({ q: "love faith", translation: "web", testament: "all", page: 1, pageSize: 25 });
+    for (const input of [{ q: "" }, { q: "x".repeat(161) }, { q: "one two three four five six seven eight nine" },
+      { q: '""' }, { q: "love", page: 0 }, { q: "love", pageSize: 51 }, { q: "love", testament: "other" },
+      { q: "love", translation: "esv" }, { q: "love", translation: "dbs:ENGNASB" }]) {
+      expect(bibleSearchInputSchema.safeParse(input).success).toBe(false);
+    }
+    expect(bibleSearchInputSchema.safeParse({ q: "John 3:16", translation: "esv" }).success).toBe(true);
+    expect(bibleSearchInputSchema.safeParse({ q: "John 3:16", translation: "dbs:ENGNASB" }).success).toBe(true);
+  });
+});
+
+describe("safe highlight segments", () => {
+  it("matches phrases without case sensitivity and preserves all original text", () => {
+    const text = "The GOOD shepherd is good.";
+    const segments = splitHighlightSegments(text, ["good shepherd", "good"]);
+    expect(segments.filter((segment) => segment.highlight).map((segment) => segment.text)).toEqual(["GOOD shepherd", "good"]);
+    expect(segments.map((segment) => segment.text).join("")).toBe(text);
+  });
+  it("escapes regular expression characters and returns HTML-looking content as plain text", () => {
+    const text = '<img src=x onerror=alert(1)> a+b [word]';
+    const segments = splitHighlightSegments(text, ["a+b", "[word]", "<img"]);
+    expect(segments.filter((segment) => segment.highlight).map((segment) => segment.text)).toEqual(["<img", "a+b", "[word]"]);
+    expect(segments.map((segment) => segment.text).join("")).toBe(text);
+    expect(segments.every((segment) => typeof segment.text === "string")).toBe(true);
+  });
+  it("handles empty terms, empty text, no matches, and repeated matches", () => {
+    expect(splitHighlightSegments("text", [""])).toEqual([{ text: "text", highlight: false }]);
+    expect(splitHighlightSegments("", ["love"])).toEqual([{ text: "", highlight: false }]);
+    expect(splitHighlightSegments("word", ["love"])).toEqual([{ text: "word", highlight: false }]);
+    expect(splitHighlightSegments("loveLOVE", ["love"]).filter((segment) => segment.highlight)).toHaveLength(2);
+  });
+});
+
+describe("Bible search data and pagination", () => {
+  const books = [{ book: "John", bookOrder: 43, count: 8 }, { book: "Psalms", bookOrder: 19, count: 3 }];
+  function textResults(rows = [searchVerse]) {
+    mocks.raw.mockResolvedValueOnce(books).mockResolvedValueOnce(rows);
+  }
+  it("deduplicates all editions by canonical verse and reports matched badges and exact facets", async () => {
+    textResults([{ ...searchVerse, translation: "asv" }, { ...searchVerse, translation: "kjv" }, searchVerse]);
+    const result = await searchBible(bibleSearchInputSchema.parse({ q: '"good shepherd"', translation: "all" }));
+    expect(result).toMatchObject({ mode: "text", total: 11, page: 1, pageSize: 25,
+      hits: [{ reference: "John 10:11", translation: "web", matchedTranslations: ["web", "kjv", "asv"] }], summary: { ot: 3, nt: 8, books } });
+    if (result.mode !== "text") throw new Error("Expected text search");
+    expect(result.hits).toHaveLength(1);
+    expect(result.hits[0].compareHref).toContain("translations=web%2Ckjv");
+    expect(result.hits[0].source.copyright).toBe("Public Domain");
+    const statement = mocks.raw.mock.calls[0][0] as Prisma.Sql;
+    expect(statement.values).toEqual(["web", "kjv", "asv", "good shepherd"]);
+    expect(statement.sql).toContain('GROUP BY "bookOrder", "chapter", "verse"');
+  });
+  it("applies canonical testament, alias book, AND terms and database pagination", async () => {
+    textResults();
+    const result = await searchBible(bibleSearchInputSchema.parse({ q: "good shepherd", translation: "kjv", testament: "nt", book: "Jn", page: 2, pageSize: 5 }));
+    expect(result).toMatchObject({ total: 8, page: 2, pageSize: 5 });
+    const statement = mocks.raw.mock.calls[1][0] as Prisma.Sql;
+    expect(statement.sql).toContain('"bookOrder" >= 40');
+    expect(statement.sql).toContain('"bookOrder" IN');
+    expect(statement.values).toEqual(["kjv", "good", "shepherd", 43, 5, 5]);
+    expect(statement.sql).toContain("LIMIT ? OFFSET ?");
+  });
+  it("counts OT matches and does not silently drop an unrecognized book filter", async () => {
+    textResults();
+    expect(await searchBible(bibleSearchInputSchema.parse({ q: "shepherd", testament: "ot" }))).toMatchObject({ total: 3 });
+    mocks.raw.mockReset().mockResolvedValue(books);
+    expect(await searchBible(bibleSearchInputSchema.parse({ q: "shepherd", book: "zzzzzzzzzzz" }))).toMatchObject({ total: 0, hits: [] });
+    expect(mocks.raw).toHaveBeenCalledTimes(1);
+  });
+  it("binds wildcard and SQL-looking terms as literal search values", async () => {
+    textResults();
+    await searchBible(bibleSearchInputSchema.parse({ q: '"love%_\\ DROP TABLE"' }));
+    const statement = mocks.raw.mock.calls[0][0] as Prisma.Sql;
+    expect(statement.sql).toContain('strpos(lower("text"), lower(?)) > 0');
+    expect(statement.sql).not.toContain("DROP TABLE");
+    expect(statement.values).toContain("love%_\\ drop table");
+  });
+  it("returns just selected direct-reference verses through the provider", async () => {
+    mocks.resolve.mockResolvedValue(resolvedPassage());
+    const result = await searchBible(bibleSearchInputSchema.parse({ q: "John 3:16", translation: "all" }));
+    expect(mocks.resolve).toHaveBeenCalledWith({ reference: "John 3:16", translation: "web" });
+    expect(result).toMatchObject({ mode: "reference", directReference: { reference: "John 3:16", verses: [{ verse: 16 }] } });
+    expect(JSON.stringify(result)).not.toContain("Unselected chapter text");
+    expect(mocks.raw).not.toHaveBeenCalled();
+  });
+  it("normalizes original-word tokens for exact occurrence counts and deduplicates samples", async () => {
+    mocks.lexicon.mockResolvedValue({ lemma: "ἀγάπη", translit: "agapē", strongsDef: "love" });
+    mocks.words.mockResolvedValue(["G0026", "G00260", "G26 G123", "G260"].map((strong) => ({ ...searchVerse, strong })));
+    mocks.verses.mockResolvedValue([searchVerse]);
+    expect(await searchBible(bibleSearchInputSchema.parse({ q: "g0026" }))).toMatchObject({ mode: "strong", strongMatch: {
+      strong: "G26", lemma: "ἀγάπη", transliteration: "agapē", definition: "love", occurrenceCount: 3,
+      analyticsHref: "/word-analytics?query=G26", samples: [{ reference: "John 10:11" }]
+    } });
+    expect(mocks.verses.mock.calls[0][0].where.OR).toHaveLength(1);
+    expect(mocks.words.mock.calls[0][0].where.translation).toBe("ugnt");
+  });
+  it("returns a useful empty Strong's result without inventing a definition", async () => {
+    mocks.lexicon.mockResolvedValue(null);
+    mocks.words.mockResolvedValue([]);
+    expect(await searchBible(bibleSearchInputSchema.parse({ q: "H9999" }))).toMatchObject({ strongMatch: { lemma: null, definition: null, occurrenceCount: 0, samples: [] } });
+    expect(mocks.verses).not.toHaveBeenCalled();
+  });
+});
+
+describe("search SQL against an in-memory verse corpus", () => {
+  let database: DatabaseSync;
+  beforeEach(() => {
+    database = new DatabaseSync(":memory:");
+    database.function("strpos", (text, term) => String(text).indexOf(String(term)) + 1);
+    database.exec('CREATE TABLE "BibleVerse" (book TEXT, bookOrder INTEGER, chapter INTEGER, verse INTEGER, translation TEXT, text TEXT)');
+    const insert = database.prepare('INSERT INTO "BibleVerse" VALUES (?, ?, ?, ?, ?, ?)');
+    for (const row of [
+      ["Psalms", 19, 23, 1, "web", "The LORD is my shepherd; he is good."],
+      ["John", 43, 10, 11, "web", "I am the GOOD shepherd."],
+      ["John", 43, 10, 11, "kjv", "I am the good shepherd."],
+      ["John", 43, 10, 11, "asv", "I am the good shepherd."],
+      ["John", 43, 10, 14, "web", "I am the good shepherd; I know my own."],
+      ["John", 43, 10, 14, "kjv", "I am the good shepherd, and know my sheep."],
+      ["Luke", 42, 2, 8, "web", "A shepherd heard good news."],
+      ["John", 43, 10, 12, "esv", "Excluded private edition: good shepherd."],
+      ["John", 43, 10, 13, "dbs:ENGNASB", "Excluded remote edition: good shepherd."]
+    ]) insert.run(...row);
+    // The query is executed as SQL, with only PostgreSQL's integer cast removed
+    // and its strpos function registered. This checks filtering and paging rather
+    // than reproducing the search algorithm in a mock.
+    mocks.raw.mockImplementation(async (statement: Prisma.Sql) =>
+      database.prepare(statement.sql.replace(/::int\b/g, "")).all(...statement.values as Array<string | number>));
+  });
+  afterEach(() => database.close());
+
+  it("distinguishes literal phrases from AND keywords, independent of case", async () => {
+    expect(await searchBible(bibleSearchInputSchema.parse({ q: '"good shepherd"', translation: "all" }))).toMatchObject({ total: 2, summary: { ot: 0, nt: 2 } });
+    expect(await searchBible(bibleSearchInputSchema.parse({ q: "good shepherd", translation: "all" }))).toMatchObject({ total: 4, summary: { ot: 1, nt: 3 } });
+    expect(await searchBible(bibleSearchInputSchema.parse({ q: "shepherd missingword" }))).toMatchObject({ total: 0, hits: [] });
+  });
+  it("paginates distinct locations while keeping all matched editions on the same page", async () => {
+    const first = await searchBible(bibleSearchInputSchema.parse({ q: '"good shepherd"', translation: "all", book: "Jn", testament: "nt", pageSize: 1 }));
+    expect(first).toMatchObject({ total: 2, hits: [{ reference: "John 10:11", matchedTranslations: ["web", "kjv", "asv"] }] });
+    if (first.mode !== "text") throw new Error("Expected text search");
+    expect(first.hits).toHaveLength(1);
+    expect(await searchBible(bibleSearchInputSchema.parse({ q: '"good shepherd"', translation: "all", page: 2, pageSize: 1 })))
+      .toMatchObject({ total: 2, hits: [{ reference: "John 10:14", matchedTranslations: ["web", "kjv"] }] });
+    expect(await searchBible(bibleSearchInputSchema.parse({ q: '"good shepherd"', translation: "all", page: 3, pageSize: 1 })))
+      .toMatchObject({ total: 2, hits: [] });
+  });
+  it("uses canonical testament boundaries, book aliases, and selected translation scope", async () => {
+    expect(await searchBible(bibleSearchInputSchema.parse({ q: "shepherd", testament: "ot", book: "Ps" })))
+      .toMatchObject({ total: 1, hits: [{ reference: "Psalms 23:1" }] });
+    expect(await searchBible(bibleSearchInputSchema.parse({ q: "shepherd", testament: "nt", book: "John", translation: "asv" })))
+      .toMatchObject({ total: 1, hits: [{ reference: "John 10:11", translation: "asv" }] });
+    expect(await searchBible(bibleSearchInputSchema.parse({ q: "shepherd", testament: "ot", book: "John" })))
+      .toMatchObject({ total: 0, hits: [] });
+  });
+});

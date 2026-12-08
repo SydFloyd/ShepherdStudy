@@ -1469,6 +1469,108 @@ button:disabled {
   overflow-x: auto;
 }
 
+.wordLensTransparency {
+  padding: 10px 14px;
+  border-inline-start: 3px solid var(--stroke);
+  background: #f9f7f1;
+  font-size: 0.9rem;
+}
+
+.wordLensTransparency p {
+  margin: 0;
+}
+
+.wordLensTransparency .muted {
+  margin-top: 6px;
+  font-size: 0.82rem;
+}
+
+.wordLensTileStrip {
+  display: flex;
+  gap: 10px;
+  overflow-x: auto;
+  list-style: none;
+  padding: 4px 2px 12px;
+  margin: 0;
+}
+
+.wordLensTile {
+  flex: 0 0 160px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 7px;
+  padding: 12px 8px;
+  border: 1px solid var(--stroke);
+  border-radius: 8px;
+  text-align: center;
+  background: #fffdf8;
+  scroll-margin: 12px;
+}
+
+.wordLensTile.active,
+.wordLensRow.active {
+  background: #fff2c7;
+}
+
+.wordLensTileButton {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 5px;
+  width: 100%;
+  padding: 0;
+  border: 0;
+  border-radius: 2px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+
+.wordLensTileButton:hover {
+  background: transparent;
+}
+
+.wordLensTileButton:focus-visible,
+.wordLensTile a:focus-visible {
+  outline: 2px solid currentColor;
+  outline-offset: 4px;
+}
+
+.wordLensTileOriginal {
+  font-size: 1.5rem;
+}
+
+.wordLensTileGloss {
+  overflow-wrap: anywhere;
+}
+
+.wordLensTileGloss.lexicon_fallback {
+  border-bottom: 1px dashed currentColor;
+}
+
+.wordLensGlossSource {
+  display: block;
+  font-size: 0.7rem;
+  color: var(--muted);
+}
+
+.wordLensMorphPill {
+  max-width: 100%;
+  margin-top: auto;
+  padding: 3px 7px;
+  border: 1px solid var(--stroke);
+  border-radius: 12px;
+  font-size: 0.68rem;
+  overflow-wrap: anywhere;
+}
+
+.wordLensTable caption {
+  text-align: start;
+  padding: 8px;
+}
+
 .wordLensTable {
   width: 100%;
   border-collapse: collapse;
@@ -1772,6 +1874,260 @@ button:disabled {
 
 .compareNavControlLeft .compareNavRef {
   text-align: right;
+}
+
+.searchForm,
+.searchFilters label {
+  display: grid;
+  gap: 8px;
+}
+
+.searchInputRow {
+  display: flex;
+  gap: 10px;
+}
+
+.searchInputRow input {
+  min-width: 0;
+  flex: 1;
+}
+
+.searchInputRow button {
+  width: auto;
+  padding-inline: 24px;
+}
+
+.searchFilters {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 240px));
+  gap: 16px;
+  margin-top: 8px;
+}
+
+.searchHint {
+  font-size: 0.88rem;
+  margin: 4px 0 8px;
+}
+
+.searchResultCount {
+  margin: 0;
+}
+
+.searchResultHeading,
+.parallelVerseHeader,
+.compareToolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 12px;
+}
+
+.searchResultHeading h2,
+.searchResultHeading h3,
+.parallelVerseHeader h3 {
+  margin: 0;
+}
+
+.searchBadges,
+.searchChips,
+.scriptureActions,
+.comparePresets {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 14px;
+}
+
+.searchBadges span {
+  background: var(--accent-soft);
+  color: var(--accent);
+  border-radius: 5px;
+  padding: 4px 7px;
+  font-size: 0.76rem;
+  font-weight: 700;
+}
+
+.searchVerseText {
+  margin: 16px 0;
+  font-size: 1.12rem;
+  line-height: 1.85;
+}
+
+.searchVerseResult mark {
+  background: #fff0b8;
+  color: inherit;
+  padding: 1px 0;
+  border-radius: 2px;
+}
+
+.scriptureActions {
+  font-size: 0.9rem;
+}
+
+.scriptureActions a:hover,
+.searchPagination a:hover {
+  text-decoration: underline;
+}
+
+.searchChips a {
+  display: inline-block;
+  padding: 7px 11px;
+  border: 1px solid var(--stroke);
+  border-radius: 18px;
+  font-size: 0.87rem;
+}
+
+.searchChips a.active,
+.compareViewToggle button[aria-pressed="true"] {
+  background: var(--accent-soft);
+  color: var(--accent);
+  border-color: var(--accent);
+}
+
+.searchSummary .searchHint {
+  margin-top: 16px;
+}
+
+.searchPagination {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 8px;
+}
+
+.searchTransliteration {
+  color: var(--muted);
+  font-size: 1rem;
+  font-weight: 400;
+  margin-inline-start: 16px;
+}
+
+.comparePresets {
+  margin: 16px 0;
+}
+
+.compareTranslationControls {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+  gap: 16px;
+  margin-bottom: 16px;
+}
+
+.compareTranslationControl {
+  min-width: 0;
+}
+
+.compareTranslationControl .translationPicker {
+  width: 100%;
+  min-width: 0;
+}
+
+.compareRemove {
+  margin-top: 6px;
+  font-size: 0.85rem;
+}
+
+.compareViewToggle {
+  display: flex;
+  gap: 6px;
+}
+
+.compareViewToggle button {
+  width: auto;
+  background: var(--panel);
+  color: var(--muted);
+  border: 1px solid var(--stroke);
+  padding: 8px 12px;
+}
+
+.parallelVerses {
+  display: grid;
+  gap: 22px;
+}
+
+.parallelVerse {
+  border: 1px solid var(--stroke);
+  border-radius: 10px;
+  overflow: hidden;
+}
+
+.parallelVerseHeader {
+  background: #f3eee3;
+  padding: 12px 16px;
+}
+
+.parallelTranslationRow {
+  display: grid;
+  grid-template-columns: minmax(130px, 200px) minmax(0, 1fr);
+  gap: 18px;
+  padding: 16px;
+  border-top: 1px solid var(--stroke);
+}
+
+.parallelTranslationRow:nth-child(odd) {
+  background: #faf7f0;
+}
+
+.parallelTranslationName {
+  color: var(--accent);
+  font-size: 0.9rem;
+  line-height: 1.6;
+  font-weight: 700;
+}
+
+.parallelTranslationRow p {
+  margin: 0;
+  line-height: 1.8;
+  overflow-wrap: anywhere;
+}
+
+.parallelUnavailable {
+  border-inline-start: 3px solid var(--stroke);
+  padding: 4px 14px;
+}
+
+.parallelUnavailable p {
+  margin: 6px 0;
+}
+
+.parallelAttributions {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(230px, 1fr));
+  gap: 12px 20px;
+}
+
+@media (max-width: 640px) {
+  .searchFilters,
+  .compareTranslationControls,
+  .parallelTranslationRow {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .parallelTranslationRow {
+    gap: 6px;
+    padding: 12px;
+  }
+
+  .comparePage .compareTopHeader {
+    align-items: stretch;
+    flex-direction: column;
+  }
+
+  .comparePage .compareForm {
+    width: 100%;
+  }
+
+  .comparePage .compareForm input {
+    width: auto;
+    min-width: 0;
+    flex: 1;
+  }
+
+  .searchPagination {
+    font-size: 0.85rem;
+  }
 }
 
 .adminGrid {
@@ -2373,4 +2729,810 @@ button:disabled {
     display: block;
   }
 
+}
+
+/* Scripture reading stays primary; study tools appear only after selection. */
+.scriptureWelcome {
+  padding: clamp(24px, 5vw, 54px);
+}
+
+.readerEyebrow {
+  margin: 0 0 8px;
+  color: #796344;
+  font-size: 0.78rem;
+  letter-spacing: 0.09em;
+  text-transform: uppercase;
+}
+
+.scriptureWelcome h1 {
+  margin: 0;
+  font-size: clamp(1.9rem, 4vw, 2.8rem);
+  font-weight: 500;
+}
+
+.scriptureWelcome > .muted {
+  max-width: 640px;
+  line-height: 1.7;
+  margin-bottom: 26px;
+}
+
+.scriptureEntry {
+  display: grid;
+  gap: 10px;
+  max-width: 850px;
+}
+
+.scriptureEntryRow {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.scriptureEntryRow input {
+  flex: 1 1 260px;
+  min-width: 0;
+}
+
+.scriptureEntry .translationPicker {
+  width: min(100%, 360px);
+}
+
+.scriptureEntry .secondary {
+  border: 1px solid var(--stroke);
+  background: #f3eee3;
+  color: var(--ink);
+}
+
+.scriptureReadCard {
+  padding: 24px;
+}
+
+.scriptureReadCard h2 {
+  margin-top: 0;
+}
+
+.scriptureStartingChapters {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin-top: 20px;
+}
+
+.scriptureStartingChapters a {
+  padding: 10px 16px;
+  border: 1px solid var(--stroke);
+  border-radius: 6px;
+  background: var(--bg);
+}
+
+.scriptureWorkflowGrid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 14px;
+}
+
+.scriptureWorkflow h2 {
+  margin-top: 0;
+  font-size: 1.14rem;
+}
+
+.scriptureWorkflow p,
+.scriptureMissionNote {
+  line-height: 1.65;
+  margin-bottom: 0;
+}
+
+.scriptureWorkflow:hover,
+.scriptureStartingChapters a:hover,
+.bibleChapterGrid a:hover {
+  border-color: var(--accent);
+  background: #f4f5ed;
+}
+
+.scriptureMissionNote {
+  max-width: 780px;
+  margin: 10px auto;
+  text-align: center;
+  font-size: 0.92rem;
+}
+
+.testamentHeading {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 12px;
+  margin-bottom: 16px;
+}
+
+.testamentHeading h2 {
+  margin: 0;
+}
+
+.bibleBookGrid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  align-items: start;
+  gap: 10px;
+}
+
+.bibleBook {
+  min-width: 0;
+  border: 1px solid var(--stroke);
+  border-radius: 7px;
+  background: #fbf8f1;
+}
+
+.bibleBook summary {
+  padding: 14px;
+  cursor: pointer;
+  line-height: 1.7;
+}
+
+.bibleBook summary > span {
+  display: block;
+  margin-inline-start: 17px;
+  font-size: 0.78rem;
+}
+
+.bibleBook[open] {
+  background: var(--panel);
+  border-color: #9d987c;
+}
+
+.bibleChapterGrid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(38px, 1fr));
+  gap: 5px;
+  padding: 0 12px 12px;
+}
+
+.bibleChapterGrid a {
+  display: grid;
+  place-items: center;
+  min-height: 40px;
+  border: 1px solid var(--stroke);
+  border-radius: 5px;
+}
+
+.readerConcordanceLink {
+  margin: 8px 0;
+  text-align: center;
+}
+
+.passageReader {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 22px;
+  align-items: start;
+}
+
+.readerMain {
+  min-width: 0;
+  width: 100%;
+  max-width: 940px;
+  margin-inline: auto;
+}
+
+.readerHeading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 18px;
+  margin-bottom: 20px;
+}
+
+.readerHeading h1 {
+  margin: 8px 0 0;
+  font-size: clamp(1.8rem, 3vw, 2.3rem);
+  font-weight: 500;
+}
+
+.readerHeading a {
+  font-size: 0.88rem;
+}
+
+.chapterNavigation {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+  align-items: center;
+  gap: 12px;
+  padding: 14px 0;
+}
+
+.chapterNeighbor a,
+.chapterNeighbor > span {
+  display: grid;
+  gap: 5px;
+  font-size: 0.9rem;
+}
+
+.chapterNeighbor small {
+  color: var(--muted);
+  font-size: 0.76rem;
+}
+
+.chapterNext {
+  text-align: end;
+}
+
+.chapterJump {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.chapterJump select {
+  padding: 8px;
+  max-width: 175px;
+}
+
+.chapterJump button {
+  padding: 9px 12px;
+}
+
+.readerChapter {
+  padding: clamp(22px, 4vw, 48px);
+  margin: 10px 0;
+}
+
+.readerSelectionHint {
+  margin: 0 0 28px;
+  font-size: 0.82rem;
+}
+
+.readerScripture {
+  font-size: 1.18rem;
+  line-height: 2.05;
+}
+
+.readerScripture .paragraphText {
+  line-height: inherit;
+}
+
+.readerVerse {
+  cursor: pointer;
+  border-radius: 4px;
+  padding: 2px 0;
+  box-decoration-break: clone;
+  -webkit-box-decoration-break: clone;
+  scroll-margin-top: 80px;
+}
+
+.readerVerse:hover {
+  background: #f1ecd9;
+}
+
+.readerVerseSelected,
+.readerVerseSelected:hover {
+  background: #e5ecd9;
+  box-shadow: inset 0 -2px #78936c;
+}
+
+.readerVerse:focus-visible,
+.verseDrawerTabs button:focus-visible,
+.bibleBook summary:focus-visible,
+.bibleChapterGrid a:focus-visible,
+.scriptureWorkflow:focus-visible,
+.chapterNavigation a:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 3px;
+}
+
+.verseStudyDrawer {
+  min-width: 0;
+  max-height: calc(100dvh - 80px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  background: var(--panel);
+  border: 1px solid var(--stroke);
+  border-radius: 12px;
+  padding: 22px;
+  box-shadow: 0 8px 32px rgb(50 40 20 / 8%);
+}
+
+.verseDrawerHeader {
+  display: flex;
+  align-items: start;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 14px;
+}
+
+.verseDrawerHeader h2 {
+  margin: 0;
+  font-size: 1.4rem;
+}
+
+.verseStudyDrawer .secondary {
+  width: auto;
+  background: #f3eee3;
+  color: var(--ink);
+  border: 1px solid var(--stroke);
+  padding: 7px 10px;
+}
+
+.readerStatus {
+  font-size: 0.82rem;
+  margin: 8px 0;
+}
+
+.readerStatus:empty {
+  margin: 0;
+}
+
+.verseStudyDrawer .scriptureActions {
+  margin: 16px 0;
+}
+
+.verseDrawerTabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  border-bottom: 1px solid var(--stroke);
+  padding-bottom: 12px;
+}
+
+.verseDrawerTabs button {
+  border: 1px solid var(--stroke);
+  border-radius: 6px;
+  background: transparent;
+  color: var(--muted);
+  padding: 8px 10px;
+  font-size: 0.82rem;
+}
+
+.verseDrawerTabs button[aria-selected="true"] {
+  color: var(--accent);
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+
+.verseDrawerContent {
+  padding-top: 16px;
+  font-size: 0.94rem;
+  line-height: 1.7;
+  overflow-wrap: anywhere;
+}
+
+.verseDrawerContent[hidden] {
+  display: none;
+}
+
+.verseDrawerContent h3 {
+  font-size: 0.92rem;
+  margin: 0 0 6px;
+}
+
+.verseDrawerContent a:hover {
+  text-decoration: underline;
+}
+
+.verseDrawerNote,
+.drawerParallelTranslation {
+  padding: 12px 0;
+  border-bottom: 1px solid var(--stroke);
+  margin-bottom: 12px;
+}
+
+.verseDrawerNote:first-child,
+.drawerParallelTranslation:first-child {
+  padding-top: 0;
+}
+
+.verseDrawerNote a {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.verseDrawerNote p {
+  margin: 0;
+}
+
+.drawerScripture {
+  font-size: 1.06rem;
+  line-height: 1.85;
+  margin: 10px 0;
+}
+
+.drawerWordTiles {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 0;
+  list-style: none;
+}
+
+.drawerWordTiles li {
+  display: flex;
+  flex: 1 1 100px;
+  flex-direction: column;
+  gap: 4px;
+  align-items: center;
+  padding: 12px 8px;
+  border: 1px solid var(--stroke);
+  border-radius: 6px;
+  background: #fbf8f1;
+  text-align: center;
+}
+
+.drawerWordTiles small {
+  font-size: 0.68rem;
+}
+
+.drawerOriginal {
+  font-size: 1.4rem;
+}
+
+@media (min-width: 1024px) {
+  .passageReader.hasVerseDrawer {
+    grid-template-columns: minmax(0, 1fr) minmax(340px, 390px);
+  }
+
+  .verseStudyDrawer {
+    position: sticky;
+    top: 65px;
+  }
+
+  .hasVerseDrawer .chapterNavigation {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  }
+
+  .hasVerseDrawer .chapterJump {
+    grid-column: 1 / -1;
+    grid-row: 2;
+    justify-content: center;
+  }
+}
+
+@media (max-width: 1023px) {
+  .verseStudyDrawer {
+    position: fixed;
+    inset: auto 0 0;
+    z-index: 75;
+    max-height: 62dvh;
+    border-radius: 16px 16px 0 0;
+    padding-bottom: max(22px, env(safe-area-inset-bottom));
+    box-shadow: 0 -8px 36px rgb(50 40 20 / 14%);
+  }
+
+  .hasVerseDrawer {
+    padding-bottom: 62dvh;
+  }
+}
+
+@media (max-width: 700px) {
+  .scriptureWorkflowGrid,
+  .bibleBookGrid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .readerHeading {
+    align-items: stretch;
+    flex-direction: column;
+  }
+
+  .chapterNavigation {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  }
+
+  .chapterJump {
+    grid-column: 1 / -1;
+    grid-row: 2;
+    justify-content: center;
+  }
+
+  .chapterJump select {
+    min-width: 0;
+    max-width: 180px;
+  }
+
+  .readerChapter {
+    padding-inline: 20px;
+  }
+}
+
+@media (max-width: 420px) {
+  .scriptureWorkflowGrid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .bibleBookGrid {
+    gap: 6px;
+  }
+
+  .bibleBook summary {
+    padding: 10px;
+    font-size: 0.9rem;
+  }
+}
+
+/* Knowledge Tree: measured neighborhoods that lead back to Scripture. */
+.explorePage {
+  gap: 20px;
+}
+
+.exploreHeader h1 {
+  margin-bottom: 12px;
+}
+
+.exploreHeader > p {
+  max-width: 78ch;
+  line-height: 1.65;
+}
+
+.exploreHeader > a,
+.exploreSource a {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.exploreFilter {
+  display: grid;
+  gap: 8px;
+  max-width: 720px;
+}
+
+.exploreFilter label {
+  font-weight: 700;
+}
+
+.exploreFilter input {
+  width: 100%;
+  min-height: 48px;
+  padding: 12px 14px;
+  border: 1px solid var(--stroke);
+  border-radius: 8px;
+  font: inherit;
+  color: var(--ink);
+  background: var(--panel);
+}
+
+.exploreFilter p {
+  margin: 0;
+  font-size: 0.85rem;
+}
+
+.exploreBreadcrumb ol,
+.exploreKeywords,
+.exploreNodeList,
+.exploreBridges ul,
+.studyRelatedNeighborhoods ul {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.exploreBreadcrumb ol {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 8px;
+  font-size: 0.88rem;
+  line-height: 1.6;
+}
+
+.exploreBreadcrumb li + li::before {
+  content: "/";
+  margin-right: 8px;
+  color: var(--muted);
+}
+
+.exploreBreadcrumb [aria-current="page"] {
+  color: var(--ink);
+}
+
+.exploreStatus {
+  margin: 0;
+  font-size: 0.86rem;
+}
+
+.exploreStatus:empty {
+  display: none;
+}
+
+.exploreLayout {
+  display: grid;
+  grid-template-columns: minmax(270px, 0.85fr) minmax(0, 1.7fr);
+  gap: 22px;
+  align-items: start;
+}
+
+.exploreNavigation,
+.exploreInspector,
+.exploreIntroduction {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.exploreNavigation h2 {
+  font-size: 1.2rem;
+}
+
+.exploreNodeList {
+  display: grid;
+  gap: 10px;
+}
+
+.exploreNodeLink {
+  display: grid;
+  gap: 8px;
+  padding: 14px;
+  border: 1px solid var(--stroke);
+  border-radius: 8px;
+  color: var(--ink);
+  background: #fcfaf5;
+}
+
+.exploreNodeLink:hover {
+  background: var(--accent-soft);
+  border-color: #9aaa95;
+}
+
+.exploreBrowser a:focus-visible,
+.exploreBrowser input:focus-visible,
+.exploreBrowser button:focus-visible {
+  outline: 3px solid var(--accent);
+  outline-offset: 3px;
+}
+
+.exploreNodeMeta,
+.exploreNodeLink > .muted,
+.exploreMatchReason {
+  color: var(--muted);
+  font-size: 0.78rem;
+  line-height: 1.5;
+}
+
+.exploreNodeLink > strong {
+  font-size: 1.05rem;
+  line-height: 1.4;
+}
+
+.exploreBalance {
+  margin-block: 8px;
+}
+
+.exploreBalanceBar {
+  display: flex;
+  height: 6px;
+  overflow: hidden;
+  border-radius: 8px;
+  background: var(--stroke);
+}
+
+.exploreBalanceOt {
+  background: #a1845d;
+}
+
+.exploreBalanceNt {
+  background: #49664c;
+}
+
+.exploreBalanceLabels {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  margin-top: 6px;
+  color: var(--muted);
+  font-size: 0.75rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.exploreKeywords {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 7px;
+  margin-block: 16px 20px;
+}
+
+.exploreKeywords li,
+.studyRelatedNeighborhoods a {
+  padding: 5px 9px;
+  border-radius: 6px;
+  border: 1px solid var(--stroke);
+  background: #f5f1e7;
+  font-size: 0.82rem;
+}
+
+.exploreTopBooks,
+.exploreAidNote,
+.exploreIntroduction p {
+  font-size: 0.92rem;
+  line-height: 1.7;
+}
+
+.exploreStudyButton {
+  display: inline-block;
+  padding: 10px 15px;
+  border-radius: 6px;
+  background: var(--accent);
+  color: #fffefb;
+}
+
+.exploreAidNote {
+  margin-bottom: 28px;
+}
+
+.explorePassage {
+  border-top: 1px solid var(--stroke);
+  padding-block: 20px;
+}
+
+.explorePassage h4 {
+  margin: 0 0 10px;
+  font-size: 1rem;
+}
+
+.explorePassage small {
+  color: var(--muted);
+  font-size: 0.72rem;
+  font-weight: 400;
+}
+
+.explorePassage .scriptureText {
+  margin: 0 0 16px;
+  font-size: 1.12rem;
+  line-height: 1.85;
+}
+
+.exploreSource {
+  font-size: 0.78rem;
+  line-height: 1.6;
+}
+
+.exploreBridges {
+  border-top: 1px solid var(--stroke);
+  margin-top: 24px;
+  padding-top: 16px;
+}
+
+.exploreBridges ul {
+  display: grid;
+  gap: 8px;
+}
+
+.exploreBridges a {
+  display: block;
+  padding: 10px 0;
+  border-bottom: 1px solid var(--stroke);
+}
+
+.studyRelatedNeighborhoods {
+  padding-bottom: 16px;
+  margin-bottom: 16px;
+  border-bottom: 1px solid var(--stroke);
+}
+
+.studyRelatedNeighborhoods p {
+  font-size: 0.8rem;
+  line-height: 1.6;
+  margin-top: 0;
+}
+
+.studyRelatedNeighborhoods ul {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.studyRelatedNeighborhoods a {
+  display: inline-block;
+}
+
+.studyRelatedNeighborhoods a:hover {
+  text-decoration: underline;
+}
+
+@media (max-width: 760px) {
+  .exploreLayout {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .exploreNavigation:has(+ .exploreInspector) .exploreNodeList {
+    grid-template-columns: repeat(auto-fit, minmax(190px, 1fr));
+  }
+
+  .explorePassage .scriptureActions {
+    gap: 14px;
+  }
 }

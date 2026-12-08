@@ -1,4 +1,5 @@
 import { resolveBibleBookCandidates } from "@/lib/bible";
+import { getBookChapterCount } from "@/lib/bible-books";
 
 export type ParsedReference = {
   book: string;
@@ -160,7 +161,7 @@ const bookPattern = Array.from(new Set(SCRIPTURE_BOOK_TOKENS))
   .join("|");
 
 const scriptureReferencePattern = new RegExp(
-  `\\b(${bookPattern})\\b\\.?\\s+(\\d{1,3})(?:\\s*:\\s*(\\d{1,3})(?:\\s*[-\\u2013]\\s*(\\d{1,3}))?)?`,
+  `\\b(${bookPattern})\\b\\.?\\s+(\\d{1,3})(?:\\s*:\\s*(\\d{1,3})(?:\\s*[-\\u2013]\\s*(\\d{1,3}))?)?(?![\\w:\\-\\u2013])`,
   "gi"
 );
 
@@ -280,8 +281,11 @@ function pushUniqueReference(
   references.push(reference);
 }
 
-export function extractScriptureReferencesFromText(
-  input: string
+type ReferenceMatch = { start: number; end: number; reference: string };
+
+function scanScriptureReferences(
+  input: string,
+  matches: ReferenceMatch[] = []
 ): ExtractedScriptureReferences {
   const references: string[] = [];
   const seen = new Set<string>();
@@ -303,7 +307,8 @@ export function extractScriptureReferencesFromText(
     const verseStart = parseReferenceNumber(match[3]);
     const verseEnd = parseReferenceNumber(match[4]);
 
-    if (!chapter) {
+    if (!chapter || (match[3] && !verseStart) || (match[4] && !verseEnd) ||
+        (verseStart && verseEnd && verseEnd < verseStart)) {
       match = scriptureReferencePattern.exec(input);
       continue;
     }
@@ -314,9 +319,13 @@ export function extractScriptureReferencesFromText(
       seen,
       formatReference(book, chapter, verseStart, verseEnd)
     );
+    matches.push({ start, end: scriptureReferencePattern.lastIndex,
+      reference: formatReference(book, chapter, verseStart, verseEnd) });
 
     let consumedEnd = scriptureReferencePattern.lastIndex;
     let cursor = consumedEnd;
+    let currentChapter = chapter;
+    let usesVerse = verseStart !== undefined;
 
     while (cursor < input.length) {
       const remainder = input.slice(cursor);
@@ -329,23 +338,31 @@ export function extractScriptureReferencesFromText(
       const value = parseReferenceNumber(continuation[2]);
       const end = parseReferenceNumber(continuation[3]);
 
-      if (!value) {
+      if (!value || (continuation[1] && !chapterFromContinuation) ||
+          (continuation[3] && !end) || (end && end < value)) {
         break;
       }
 
       const continuationUsesVerse =
-        continuation[1] !== undefined || verseStart !== undefined;
+        continuation[1] !== undefined || usesVerse;
+      currentChapter = chapterFromContinuation ?? currentChapter;
+      usesVerse = continuationUsesVerse;
+      const continuationReference = continuationUsesVerse
+        ? formatReference(book, currentChapter, value, end)
+        : formatReference(book, value);
 
       if (continuationUsesVerse) {
-        const continuationChapter = chapterFromContinuation ?? chapter;
         pushUniqueReference(
           references,
           seen,
-          formatReference(book, continuationChapter, value, end)
+          continuationReference
         );
       } else {
         pushUniqueReference(references, seen, formatReference(book, value));
+        currentChapter = value;
       }
+      matches.push({ start: cursor + continuation[0].search(/\d/),
+        end: cursor + continuation[0].length, reference: continuationReference });
 
       cursor += continuation[0].length;
       consumedEnd = cursor;
@@ -364,6 +381,31 @@ export function extractScriptureReferencesFromText(
     references,
     residualText: stripRanges(input, ranges)
   };
+}
+
+export function extractScriptureReferencesFromText(input: string): ExtractedScriptureReferences {
+  return scanScriptureReferences(input);
+}
+
+export type ScriptureLinkToken = { text: string; reference?: string };
+
+// Keep all note text and punctuation intact. Consumers render text nodes and
+// build internal links from parsed references; note content is never HTML.
+export function tokenizeScriptureReferences(input: string): ScriptureLinkToken[] {
+  const matches: ReferenceMatch[] = [];
+  scanScriptureReferences(input, matches);
+  const tokens: ScriptureLinkToken[] = [];
+  let cursor = 0;
+  for (const match of matches) {
+    const parsed = parseScriptureReference(match.reference);
+    const chapterCount = parsed ? getBookChapterCount(parsed.book) : null;
+    if (!parsed || !chapterCount || parsed.chapter > chapterCount) continue;
+    if (match.start > cursor) tokens.push({ text: input.slice(cursor, match.start) });
+    tokens.push({ text: input.slice(match.start, match.end), reference: match.reference });
+    cursor = match.end;
+  }
+  if (cursor < input.length) tokens.push({ text: input.slice(cursor) });
+  return tokens;
 }
 
 export function parseScriptureReference(

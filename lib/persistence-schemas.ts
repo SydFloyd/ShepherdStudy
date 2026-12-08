@@ -70,6 +70,11 @@ export const studyResponsePayloadSchema = z
     passages: z.array(studyPassageSchema).max(8).optional(),
     passage: studyPassageSchema.nullable(),
     recommendations: z.array(recommendationSchema).max(10),
+    relatedNeighborhoods: z.array(z.object({
+      id: z.string().regex(/^r\d{2}(?:-m\d{2}(?:-l\d{2})?)?$/),
+      label: z.string().trim().min(1).max(200),
+      keywords: z.array(z.string().trim().min(1).max(80)).max(16)
+    }).strict()).max(3).optional(),
     providerNotice: z.string().trim().min(1).max(500).optional(),
     saved: z.boolean(),
     thread: z

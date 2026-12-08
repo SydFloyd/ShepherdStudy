@@ -1,5 +1,7 @@
-import OpenAI from "openai";
 import { z } from "zod";
+
+import { createAiJsonCompletion } from "@/lib/ai-provider";
+import { getAiModelForTier } from "@/lib/model-tier";
 
 const interlinearMapRowSchema = z.object({
   position: z.coerce.number().int().nonnegative(),
@@ -14,6 +16,10 @@ const transliterationRowSchema = z.object({
 const noteRowSchema = z.object({
   position: z.coerce.number().int().nonnegative(),
   note: z.string().trim().max(220).default("")
+});
+
+const analysisRowSchema = interlinearMapRowSchema.extend({
+  note: noteRowSchema.shape.note
 });
 
 const morphologyRowSchema = z.object({
@@ -36,29 +42,14 @@ export type WordLensToken = {
   lemma: string | null;
   strong: string | null;
   morph: string | null;
+  lexiconHint?: string;
 };
 
 export type WordLensInterlinearMapRow = z.infer<typeof interlinearMapRowSchema>;
 export type WordLensTransliterationRow = z.infer<typeof transliterationRowSchema>;
 export type WordLensNoteRow = z.infer<typeof noteRowSchema>;
+export type WordLensAnalysisRow = z.infer<typeof analysisRowSchema>;
 export type WordLensMorphologyRow = z.infer<typeof morphologyRowSchema>;
-
-function getClient() {
-  if (!process.env.OPENAI_API_KEY) {
-    throw new Error("OPENAI_API_KEY is not configured.");
-  }
-
-  const organization = process.env.OPENAI_ORGANIZATION?.trim();
-  const project = process.env.OPENAI_PROJECT?.trim();
-
-  return new OpenAI({
-    apiKey: process.env.OPENAI_API_KEY,
-    organization: organization || undefined,
-    project: project || undefined,
-    maxRetries: 2,
-    timeout: 20000
-  });
-}
 
 async function callRows<S extends z.ZodTypeAny>(input: {
   systemPrompt: string;
@@ -66,50 +57,37 @@ async function callRows<S extends z.ZodTypeAny>(input: {
   rowSchema: S;
   model?: string;
 }) {
-  const client = getClient();
-  const completion = await client.chat.completions.create({
-    model: input.model ?? process.env.OPENAI_MODEL ?? "gpt-4.1-mini",
-    response_format: { type: "json_object" },
+  const response = await createAiJsonCompletion({
+    model: input.model ?? getAiModelForTier("ANONYMOUS"),
+    schema: rowEnvelopeSchema,
     messages: [
       { role: "system", content: input.systemPrompt },
       { role: "user", content: JSON.stringify(input.userPayload, null, 2) }
     ]
   });
 
-  const content = completion.choices[0]?.message?.content;
-  if (!content) {
-    return [] as Array<z.output<S>>;
-  }
-
-  const parsedJson = JSON.parse(content) as { rows?: unknown };
-  const rawRows = rowEnvelopeSchema.parse(parsedJson).rows;
-
-  return rawRows
+  return response.rows
     .map((row) => input.rowSchema.safeParse(row))
     .filter((result) => result.success)
     .map((result) => result.data as z.output<S>);
 }
 
-const interlinearMapSystemPrompt = `
-You produce interlinear mapping from original-language tokens to a selected Bible edition, which may be in any language.
-
-Return only valid JSON:
-{
-  "rows": [
-    {
-      "position": 1,
-      "aiTranslation": "short lexical gloss aligned to the selected edition"
-    }
-  ]
-}
-
-Rules:
+const alignmentRules = `
 - Return one row for every input token.
 - Use exact input position values (1-based).
 - Keep aiTranslation short (usually 1-6 words).
 - Prefer lexical sense over polished paraphrase.
+- Align to words actually present in targetVerseText where possible, including repeated words and multiword phrases.
+- Use targetLanguageName, targetLanguageIso, and targetDirection to match the selected edition's language and script.
+- lexiconHint is a deterministic Strong's gloss to constrain the lexical sense, not a target-language translation or permission to invent meanings.
 - If uncertain, use blank string instead of guessing.
-- Match the language and script of the selected target verse. If the target language cannot be identified reliably, use a concise English lexical gloss.
+- Match the language and script of the selected target verse. If its language cannot be identified reliably, leave aiTranslation blank.
+`.trim();
+
+const interlinearMapSystemPrompt = `
+You produce interlinear mapping from original-language tokens to a selected Bible edition, which may be in any language.
+Return only valid JSON: {"rows":[{"position":1,"aiTranslation":"short gloss aligned to the selected edition"}]}.
+${alignmentRules}
 `.trim();
 
 const transliterationSystemPrompt = `
@@ -132,20 +110,7 @@ Rules:
 - If uncertain, use blank string.
 `.trim();
 
-const notesSystemPrompt = `
-You are writing "worth calling out" notes for everyday Bible readers.
-
-Return only valid JSON:
-{
-  "rows": [
-    {
-      "position": 1,
-      "note": "optional notable nuance"
-    }
-  ]
-}
-
-Rules:
+const nuanceNoteRules = `
 - Return one row for every input token.
 - Use exact input position values (1-based).
 - Set most notes to blank.
@@ -153,13 +118,31 @@ Rules:
 - Good note types:
   - translation-impact nuance (alternate sense that changes how the line reads),
   - title/name nuance,
-  - idiom or metaphor flattened by English,
+  - idiom or metaphor flattened by the target translation,
   - established theological term-load that a plain gloss can miss.
 - Never explain grammar classes or morphology (no noun/verb labels, no plural/singular comments, no tense/case/gender/number/state, no tag codes).
 - Do not repeat information already shown in the table fields.
 - No devotional advice or application.
 - Keep each note plain-language, concrete, and <= 120 characters.
 - If nothing stands out, return blank notes for all rows.
+`.trim();
+
+const notesSystemPrompt = `
+You are writing "worth calling out" notes for everyday Bible readers.
+Return only valid JSON: {"rows":[{"position":1,"note":"optional notable nuance"}]}.
+${nuanceNoteRules}
+`.trim();
+
+const analysisSystemPrompt = `
+Align original-language tokens to a selected Bible edition in any language and add optional "worth calling out" nuance notes.
+Return only one JSON object: {"rows":[{"position":1,"aiTranslation":"","note":""}]}.
+Return a single row per source token containing both fields.
+Alignment rules:
+${alignmentRules}
+Nuance note rules:
+${nuanceNoteRules}
+Keep optional nuance notes in plain English; glosses must follow the target edition language.
+AI alignments and notes are assistive suggestions, never biblical or lexical authority.
 `.trim();
 
 const morphologySystemPrompt = `
@@ -188,15 +171,39 @@ Rules:
 - Keep "long" compact and factual.
 `.trim();
 
-export async function generateWordLensInterlinearMap(input: {
+type WordLensTargetInput = {
   reference: string;
   sourceTranslationName: string;
   sourceVerseText: string;
   targetTranslationName: string;
   targetVerseText: string;
+  targetLanguageName?: string;
+  targetLanguageIso?: string;
+  targetDirection?: "ltr" | "rtl";
   words: WordLensToken[];
   model?: string;
-}) {
+};
+
+export async function generateWordLensAnalysis(input: WordLensTargetInput) {
+  return callRows({
+    systemPrompt: analysisSystemPrompt,
+    rowSchema: analysisRowSchema,
+    model: input.model,
+    userPayload: {
+      reference: input.reference,
+      sourceTranslationName: input.sourceTranslationName,
+      sourceVerseText: input.sourceVerseText,
+      targetTranslationName: input.targetTranslationName,
+      targetVerseText: input.targetVerseText,
+      targetLanguageName: input.targetLanguageName,
+      targetLanguageIso: input.targetLanguageIso,
+      targetDirection: input.targetDirection,
+      words: input.words
+    }
+  });
+}
+
+export async function generateWordLensInterlinearMap(input: WordLensTargetInput) {
   const rows = await callRows({
     systemPrompt: interlinearMapSystemPrompt,
     rowSchema: interlinearMapRowSchema,
@@ -207,6 +214,9 @@ export async function generateWordLensInterlinearMap(input: {
       sourceVerseText: input.sourceVerseText,
       targetTranslationName: input.targetTranslationName,
       targetVerseText: input.targetVerseText,
+      targetLanguageName: input.targetLanguageName,
+      targetLanguageIso: input.targetLanguageIso,
+      targetDirection: input.targetDirection,
       words: input.words
     }
   });

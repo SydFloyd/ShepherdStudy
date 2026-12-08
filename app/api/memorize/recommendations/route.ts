@@ -20,7 +20,7 @@ import {
   resolveMemorizationPassage
 } from "@/lib/memorization-data";
 import { generateMemorizationRecommendations } from "@/lib/memorization-recommendations";
-import { mapOpenAiErrorToResponse } from "@/lib/openai-errors";
+import { mapAiErrorToResponse } from "@/lib/openai-errors";
 import { prisma } from "@/lib/prisma";
 import type { QuotaTier } from "@/lib/quota";
 import { getRequestId } from "@/lib/request-context";
@@ -246,16 +246,16 @@ export async function POST(request: Request) {
     if (error instanceof BibleProviderError) {
       return bibleProviderErrorResponse(error);
     }
-    const openAiError = mapOpenAiErrorToResponse(error);
-    if (openAiError) {
+    const aiError = mapAiErrorToResponse(error);
+    if (aiError) {
       logEvent("warn", "memorize.recommendations_upstream_error", {
         ...requestMeta,
-        upstreamStatus: openAiError.status,
-        upstreamCode: openAiError.code
+        upstreamStatus: aiError.status,
+        upstreamCode: aiError.code
       });
       return NextResponse.json(
-        { error: openAiError.message },
-        { status: openAiError.status }
+        { error: aiError.message },
+        { status: aiError.status }
       );
     }
 

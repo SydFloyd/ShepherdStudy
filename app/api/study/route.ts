@@ -21,8 +21,9 @@ import {
   EsvDisplayBudget,
   toEsvDisplaySelection
 } from "@/lib/esv-compliance";
-import { mapOpenAiErrorToResponse } from "@/lib/openai-errors";
+import { mapAiErrorToResponse } from "@/lib/openai-errors";
 import { generateStudyRecommendations } from "@/lib/openai";
+import { getGroundedStudyCandidates } from "@/lib/knowledge-tree";
 import { consumeQuota } from "@/lib/quota";
 import { readJsonBody, requestBodyErrorResponse } from "@/lib/request-body";
 import { getRequestId } from "@/lib/request-context";
@@ -239,6 +240,10 @@ export async function POST(req: Request) {
     ]).slice(0, 8);
     const promptWithoutReferences = promptExtraction.residualText;
     const hasPromptText = hasMeaningfulPromptText(promptWithoutReferences);
+    const groundedCandidates = hasPromptText
+      ? getGroundedStudyCandidates(normalizedPrompt)
+      : undefined;
+    const relatedNeighborhoods = groundedCandidates?.neighborhoods;
     const mode = getStudyMode({
       hasPassages: normalizedPassages.length > 0,
       promptText: hasPromptText ? promptWithoutReferences : undefined
@@ -308,7 +313,8 @@ export async function POST(req: Request) {
       passages: passagesPayload.map((item) => item.reference),
       prompt: effectivePrompt,
       history: input.history,
-      tier: quotaDecision.tier
+      tier: quotaDecision.tier,
+      groundedCandidates
     });
 
     if (passagesPayload.length === 0 && response.recommendations.length > 0) {
@@ -496,6 +502,7 @@ export async function POST(req: Request) {
           context: "",
           relevance: "",
           recommendations,
+          relatedNeighborhoods,
           providerNotice,
           passages: passagesPayload,
           passage: legacyPassagePayload,
@@ -512,6 +519,7 @@ export async function POST(req: Request) {
       context: "",
       relevance: "",
       recommendations,
+      relatedNeighborhoods,
       providerNotice,
       passages: passagesPayload,
       passage: legacyPassagePayload,
@@ -568,16 +576,16 @@ export async function POST(req: Request) {
       return bibleProviderErrorResponse(error);
     }
 
-    const openAiError = mapOpenAiErrorToResponse(error);
-    if (openAiError) {
-      logEvent("warn", "study.openai_upstream_error", {
+    const aiError = mapAiErrorToResponse(error);
+    if (aiError) {
+      logEvent("warn", "study.ai_upstream_error", {
         ...requestMeta,
-        upstreamStatus: openAiError.status,
-        upstreamCode: openAiError.code
+        upstreamStatus: aiError.status,
+        upstreamCode: aiError.code
       });
       return NextResponse.json(
-        { error: openAiError.message },
-        { status: openAiError.status }
+        { error: aiError.message },
+        { status: aiError.status }
       );
     }
 

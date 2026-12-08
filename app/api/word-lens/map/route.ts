@@ -13,7 +13,7 @@ import {
   bibleProviderErrorResponse
 } from "@/lib/bible-provider-error";
 import { getRequestMeta, logEvent } from "@/lib/logger";
-import { getOpenAIModelForTier } from "@/lib/model-tier";
+import { getAiModelForTier } from "@/lib/model-tier";
 import { generateWordLensInterlinearMap } from "@/lib/original-word-lens";
 import { prisma } from "@/lib/prisma";
 import { consumeQuota } from "@/lib/quota";
@@ -22,6 +22,12 @@ import { getRequestId } from "@/lib/request-context";
 import { captureServerException } from "@/lib/sentry";
 import { isPrismaDatabaseUnavailableError } from "@/lib/prisma-errors";
 import { extractStrongCandidates } from "@/lib/strongs";
+import {
+  computeAlignmentSummary,
+  reconcileWordLensRows,
+  type WordLensAlignmentSummary,
+  type WordLensGlossSource
+} from "@/lib/word-lens-alignment";
 import {
   buildWordLensCacheKey,
   getWordLensPromptVersion,
@@ -58,7 +64,8 @@ type MapPayload = {
   translationName: string;
   targetSource: BibleSourceInfo;
   selectedVerse: { verse: number; text: string };
-  rows: Array<{ position: number; aiTranslation: string }>;
+  rows: Array<{ position: number; aiTranslation: string; glossSource: WordLensGlossSource }>;
+  alignmentSummary: WordLensAlignmentSummary;
 };
 
 function withoutLicensedTargetText(payload: MapPayload): MapPayload {
@@ -126,7 +133,7 @@ export async function POST(req: Request) {
       );
     }
 
-    const model = getOpenAIModelForTier(quotaDecision.tier);
+    const model = getAiModelForTier(quotaDecision.tier);
     const promptVersion = getWordLensPromptVersion();
     const requestCacheCoordinates = getWordLensCacheCoordinates(input);
     const requestCacheKey = requestCacheCoordinates
@@ -248,6 +255,14 @@ export async function POST(req: Request) {
       }
     }
     const lexiconByStrong = new Map(lexiconRows.map((row) => [row.strong, row]));
+    const wordsWithHints = context.sourceWords.map((word) => {
+      const strong = extractStrongCandidates(word.strong)[0];
+      const lexicon = strong ? lexiconByStrong.get(strong) : undefined;
+      return {
+        ...word,
+        lexiconHint: compactGloss(lexicon?.kjvDef) || compactGloss(lexicon?.strongsDef)
+      };
+    });
 
     let mapRows = [] as Array<{ position: number; aiTranslation: string }>;
     try {
@@ -257,7 +272,10 @@ export async function POST(req: Request) {
         sourceVerseText: context.sourceText,
         targetTranslationName: context.translationName,
         targetVerseText: context.selectedVerse.text,
-        words: context.sourceWords,
+        targetLanguageName: context.targetSource.languageName,
+        targetLanguageIso: context.targetSource.languageIso,
+        targetDirection: context.targetSource.direction,
+        words: wordsWithHints,
         model
       });
     } catch (error) {
@@ -268,17 +286,11 @@ export async function POST(req: Request) {
       });
     }
 
-    const mapByPosition = new Map(mapRows.map((row) => [row.position, row]));
-    const rows = context.sourceWords.map((word) => {
-      const primaryStrong = extractStrongCandidates(word.strong)[0] ?? null;
-      const lexicon = primaryStrong ? lexiconByStrong.get(primaryStrong) : null;
-      return {
-        position: word.position,
-        aiTranslation:
-          mapByPosition.get(word.position)?.aiTranslation?.trim() ||
-          compactGloss(lexicon?.kjvDef ?? lexicon?.strongsDef ?? null)
-      };
-    });
+    const rows = reconcileWordLensRows({
+      sourceWords: context.sourceWords,
+      aiRows: mapRows,
+      lexiconGlosses: new Map(wordsWithHints.map((word) => [word.position, word.lexiconHint]))
+    }).map(({ position, aiTranslation, glossSource }) => ({ position, aiTranslation, glossSource }));
 
     const payload: MapPayload = {
       reference: context.reference,
@@ -286,7 +298,8 @@ export async function POST(req: Request) {
       translationName: context.translationName,
       targetSource: context.targetSource,
       selectedVerse: context.selectedVerse,
-      rows
+      rows,
+      alignmentSummary: computeAlignmentSummary(rows, context.selectedVerse.text)
     };
 
     await writeWordLensCache({

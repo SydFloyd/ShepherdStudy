@@ -15,6 +15,32 @@ export default function InfoPage() {
         </p>
       </article>
 
+      <article className="card">
+        <h2>Privacy-First AI Assistance</h2>
+        <p>
+          Scripture is primary; AI offers fallible study suggestions that should
+          be weighed against the biblical text with prayer and the help of your
+          local church. It never replaces Scripture, pastors, or Christian
+          community.
+        </p>
+        <p>
+          ShepherdStudy supports self-hosted inference and AI services with
+          zero-data-retention and no-training policies. Its OpenRouter ZDR mode
+          requires privacy-eligible endpoints and fails if none are available.
+          Other services depend on verified provider agreements and settings;
+          self-hosted servers require appropriate logging and retention controls.
+          Legacy configurations do not automatically provide zero data retention.
+        </p>
+        <p>
+          AI requests do not attach your account identity. Memorization
+          suggestions use saved passage references, while written recall answers
+          are scored without being sent to AI providers. Study prompts and
+          relevant conversation context are sent for inference, so include only
+          what you wish to share. See our <Link href="/privacy">privacy policy</Link>
+          {" "}for details about saved history and third-party services.
+        </p>
+      </article>
+
       <article className="card infoFreeCard">
         <h2>Contact Us</h2>
         <p>
@@ -146,6 +172,17 @@ export default function InfoPage() {
       <article className="card infoFeaturesCard">
         <h2>Features</h2>
         <h3>
+          <Link href="/explore">Explore</Link>
+        </h3>
+        <p>
+          Browse 14 regions, 70 neighborhoods, and 279 leaf clusters measured
+          from EmbeddingGemma 2 vectors. Read representative WEB passages in
+          context and follow bridges across the Knowledge Tree. Statistical
+          labels and AI study suggestions are exploratory aids, never doctrinal
+          authority. Topical study can draw on verified exemplar references
+          while continuing to recommend passages throughout Scripture.
+        </p>
+        <h3>
           <Link href="/study">Study</Link>
         </h3>
         <p>
@@ -153,11 +190,20 @@ export default function InfoPage() {
           study and practical application.
         </p>
         <h3>
+          <Link href="/search">Search Scripture</Link>
+        </h3>
+        <p>
+          Search WEB, KJV, and ASV by keyword or exact phrase, open Scripture
+          references, and explore Strong&apos;s numbers. Filter by testament or
+          book and follow each result back to its chapter. Search uses no AI.
+        </p>
+        <h3>
           <Link href="/compare">Compare</Link>
         </h3>
         <p>
-          View two Bible translations side by side with linked verse-level
-          differences and quick chapter navigation.
+          Compare two translations with linked word differences, or read up to
+          six editions in a verse-by-verse parallel view, including original
+          Hebrew or Greek. Share a passage and its selected editions by URL.
         </p>
         <h3>
           <Link href="/word-lens">Interlinear</Link>

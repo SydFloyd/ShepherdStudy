@@ -50,6 +50,8 @@ async function requestJson(url, payload) {
 }
 
 async function warmOne(baseUrl, reference, translation) {
+  // Both routes select getAiModelForTier server-side using the app's AI_* env.
+  // Do not send provider credentials, inference URLs, or model overrides here.
   const payload = { reference, translation };
   const fullUrl = `${baseUrl}/api/word-lens`;
   const mapUrl = `${baseUrl}/api/word-lens/map`;

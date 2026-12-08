@@ -11,6 +11,8 @@ export default defineConfig({
   },
   resolve: {
     alias: {
+      // Next.js resolves this marker itself; Node-based tests use its empty entry.
+      "server-only": path.resolve(import.meta.dirname, "node_modules/next/dist/compiled/server-only/empty.js"),
       "@": path.resolve(import.meta.dirname, ".")
     }
   }

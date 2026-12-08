@@ -5,7 +5,8 @@ import { useRouter } from "next/navigation";
 
 import { TranslationPicker } from "@/components/translation-picker";
 import { ScriptureAttribution } from "@/components/scripture-attribution";
-import { BibleTranslationId, DEFAULT_BIBLE_TRANSLATION } from "@/lib/bible";
+import { BibleTranslationId, bibleTranslationIdSchema, DEFAULT_BIBLE_TRANSLATION } from "@/lib/bible";
+import { parseScriptureReference } from "@/lib/scripture";
 import { StudyAssistantPanel } from "@/components/study/study-assistant-panel";
 import { StudyPassagePanel } from "@/components/study/study-passage-panel";
 import { StudyRecommendations } from "@/components/study/study-recommendations";
@@ -69,6 +70,13 @@ export default function StudyPage() {
       return;
     }
     const params = new URLSearchParams(window.location.search);
+    const reference = params.get("ref");
+    const prompt = params.get("prompt");
+    if ((reference && parseScriptureReference(reference)) || prompt?.trim()) {
+      setEntryInput(prompt?.trim() || reference!);
+      const requestedTranslation = bibleTranslationIdSchema.safeParse(params.get("translation"));
+      if (requestedTranslation.success) setTranslation(requestedTranslation.data);
+    }
     if (params.get("new") !== "1") {
       return;
     }
@@ -368,6 +376,7 @@ export default function StudyPage() {
                   </section>
                   <StudyRecommendations
                     recommendations={turn.response.recommendations}
+                    relatedNeighborhoods={turn.response.relatedNeighborhoods}
                     translation={translation}
                     isOpen={expandedRecommendationsTurnId === turn.id}
                     onToggleOpen={(open) => {

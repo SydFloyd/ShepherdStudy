@@ -10,7 +10,8 @@
    - `DATABASE_URL`, `DIRECT_URL`
    - `NEXTAUTH_URL` (set to your HTTPS domain)
    - `NEXTAUTH_SECRET`
-   - `OPENAI_API_KEY`, `OPENAI_MODEL`
+   - `AI_PROVIDER`, `AI_BASE_URL`, `AI_API_KEY`, `AI_MODEL`, `AI_ZDR_REQUIRED`
+     (see README for ZDR/self-hosted examples; local keys are optional)
    - `SENTRY_DSN`, optional `NEXT_PUBLIC_SENTRY_DSN`
    - `ADMIN_METRICS_KEY`
    - `TURNSTILE_SECRET`, `TURNSTILE_HOSTNAMES`

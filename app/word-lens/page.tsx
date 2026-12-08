@@ -1,20 +1,24 @@
 "use client";
 
-import { Fragment, useEffect, useMemo, useRef, useState } from "react";
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { ScriptureAttribution } from "@/components/scripture-attribution";
 import { TranslationPicker } from "@/components/translation-picker";
 import {
   BibleSourceInfo,
   BibleTranslationId,
+  bibleTranslationIdSchema,
   DEFAULT_BIBLE_TRANSLATION
 } from "@/lib/bible";
 import { parseJsonSafe } from "@/lib/study-client-utils";
+import { buildPassagePath, parseScriptureReference } from "@/lib/scripture";
+import type { WordLensAlignmentSummary, WordLensGlossSource } from "@/lib/word-lens-alignment";
 
 type WordLensRow = {
   position: number;
   original: string;
   aiTranslation: string;
+  glossSource: WordLensGlossSource;
   transliteration: string;
   note: string;
   lemma: string | null;
@@ -46,12 +50,24 @@ type WordLensResponse = {
   originalSource: BibleSourceInfo;
   sourceText: string;
   rows: WordLensRow[];
+  alignmentSummary: WordLensAlignmentSummary;
   notice: string | null;
   previousReference: string | null;
   nextReference: string | null;
 };
 
 const DEFAULT_WORD_LENS_REFERENCE = "Genesis 1:1";
+
+function syncWordLensUrl(reference: string, translation: string) {
+  const url = new URL(window.location.href);
+  url.searchParams.set("ref", reference);
+  url.searchParams.set("translation", translation);
+  window.history.replaceState(null, "", `${url.pathname}${url.search}${url.hash}`);
+}
+
+function glossSourceLabel(source: WordLensGlossSource) {
+  return source === "ai_aligned" ? "AI-aligned" : source === "lexicon_fallback" ? "Strong’s lexicon" : "Unmapped";
+}
 
 function buildWordAnalyticsHref(
   row: WordLensRow,
@@ -180,17 +196,18 @@ export default function WordLensPage() {
     null
   );
   const autoLoadedRef = useRef(false);
+  const [selectedWordPosition, setSelectedWordPosition] = useState<number | null>(null);
+  const activeWordPosition = hoveredWordPosition ?? selectedWordPosition;
 
   const canSubmit = useMemo(
     () => referenceInput.trim().length > 0 && !isLoading,
     [referenceInput, isLoading]
   );
 
-  async function fetchLens(
+  const fetchLens = useCallback(async (
     reference: string,
-    nextTranslation = translation,
-    options?: { syncInput?: boolean }
-  ) {
+    nextTranslation: BibleTranslationId
+  ) => {
     setIsLoading(true);
     setError(null);
 
@@ -220,27 +237,38 @@ export default function WordLensPage() {
       }
 
       setData(payload);
-      if (options?.syncInput !== false) {
-        setReferenceInput(payload.reference);
-      }
+      syncWordLensUrl(payload.reference, payload.translation);
+      setReferenceInput(payload.reference);
       setTranslation(payload.translation as BibleTranslationId);
       setExpandedRows({});
       setHoveredWordPosition(null);
+      setSelectedWordPosition(null);
     } catch {
       setData(null);
       setError("Unable to load word lens.");
     } finally {
       setIsLoading(false);
     }
-  }
+  }, []);
 
   useEffect(() => {
-    if (autoLoadedRef.current) {
-      return;
+    function loadFromUrl() {
+      const params = new URLSearchParams(window.location.search);
+      const requestedReference = params.get("ref");
+      const parsed = requestedReference ? parseScriptureReference(requestedReference) : null;
+      const requestedTranslation = bibleTranslationIdSchema.safeParse(params.get("translation"));
+      const reference = parsed
+        ? `${parsed.book} ${parsed.chapter}:${parsed.verseStart ?? 1}`
+        : DEFAULT_WORD_LENS_REFERENCE;
+      void fetchLens(reference, requestedTranslation.success ? requestedTranslation.data : DEFAULT_BIBLE_TRANSLATION);
     }
-    autoLoadedRef.current = true;
-    void fetchLens(DEFAULT_WORD_LENS_REFERENCE, translation, { syncInput: false });
-  }, []);
+    if (!autoLoadedRef.current) {
+      autoLoadedRef.current = true;
+      loadFromUrl();
+    }
+    window.addEventListener("popstate", loadFromUrl);
+    return () => window.removeEventListener("popstate", loadFromUrl);
+  }, [fetchLens]);
 
   async function onSubmit(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -248,7 +276,7 @@ export default function WordLensPage() {
     if (!reference) {
       return;
     }
-    await fetchLens(reference);
+    await fetchLens(reference, translation);
   }
 
   async function onTranslationChange(nextTranslation: BibleTranslationId) {
@@ -285,7 +313,8 @@ export default function WordLensPage() {
             translationName: string;
             targetSource: BibleSourceInfo;
             selectedVerse: { verse: number; text: string };
-            rows: Array<{ position: number; aiTranslation: string }>;
+            rows: Array<{ position: number; aiTranslation: string; glossSource: WordLensGlossSource }>;
+            alignmentSummary: WordLensAlignmentSummary;
             error?: undefined;
           }
         | { error: string };
@@ -299,7 +328,7 @@ export default function WordLensPage() {
       }
 
       const mapByPosition = new Map(
-        payload.rows.map((row) => [row.position, row.aiTranslation])
+        payload.rows.map((row) => [row.position, row])
       );
       setData((current) =>
         current
@@ -308,6 +337,7 @@ export default function WordLensPage() {
               translation: payload.translation,
               translationName: payload.translationName,
               targetSource: payload.targetSource,
+              alignmentSummary: payload.alignmentSummary,
               selectedVerse: {
                 ...current.selectedVerse,
                 text: payload.selectedVerse.text
@@ -315,16 +345,33 @@ export default function WordLensPage() {
               rows: current.rows.map((row) => ({
                 ...row,
                 aiTranslation:
-                  mapByPosition.get(row.position) ?? row.aiTranslation
+                  mapByPosition.get(row.position)?.aiTranslation ?? "",
+                glossSource: mapByPosition.get(row.position)?.glossSource ?? "unmapped",
+                // Existing notes refer to the previous target edition.
+                note: ""
               }))
             }
           : current
       );
       setTranslation(payload.translation as BibleTranslationId);
+      syncWordLensUrl(payload.reference, payload.translation);
     } catch {
       setError("Unable to update translation.");
     } finally {
       setIsLoading(false);
+    }
+  }
+
+  function selectWord(position: number, fromTile: boolean) {
+    setSelectedWordPosition(position);
+    setHoveredWordPosition(position);
+    setExpandedRows((current) => ({ ...current, [position]: fromTile || !current[position] }));
+    if (fromTile) {
+      const button = document.getElementById(`word-lens-row-button-${position}`);
+      button?.focus({ preventScroll: true });
+      button?.scrollIntoView({ block: "nearest", inline: "nearest" });
+    } else {
+      document.getElementById(`word-lens-tile-${position}`)?.scrollIntoView({ block: "nearest", inline: "nearest" });
     }
   }
 
@@ -341,6 +388,7 @@ export default function WordLensPage() {
           </p>
           <form className="wordLensSearchForm" onSubmit={onSubmit}>
             <input
+              aria-label="Verse reference"
               value={referenceInput}
               onChange={(event) => setReferenceInput(event.target.value)}
               placeholder="Genesis 1:1"
@@ -364,7 +412,7 @@ export default function WordLensPage() {
                 disabled={!data.previousReference || isLoading}
                 onClick={() => {
                   if (data.previousReference) {
-                    void fetchLens(data.previousReference);
+                    void fetchLens(data.previousReference, translation);
                   }
                 }}
               >
@@ -376,7 +424,7 @@ export default function WordLensPage() {
                 disabled={!data.nextReference || isLoading}
                 onClick={() => {
                   if (data.nextReference) {
-                    void fetchLens(data.nextReference);
+                    void fetchLens(data.nextReference, translation);
                   }
                 }}
               >
@@ -384,6 +432,12 @@ export default function WordLensPage() {
               </button>
             </div>
           </div>
+          <nav className="scriptureActions" aria-label="Study this passage">
+            <a href={buildPassagePath(data.reference, data.translation) ?? "/search"}>Read chapter</a>
+            <a href={`/compare?${new URLSearchParams({ ref: data.reference, translations: Array.from(new Set([data.translation, "kjv", "web"])).join(",") })}`}>Compare translations</a>
+            <a href={`/study?${new URLSearchParams({ ref: data.reference, translation: data.translation })}`}>Study passage</a>
+            <a href="/word-analytics">Word Concordance</a>
+          </nav>
           {data.notice ? <p className="muted">{data.notice}</p> : null}
 
           <section className="wordLensVerseBlock">
@@ -397,8 +451,10 @@ export default function WordLensPage() {
                     <span
                       key={row.position}
                       className={`wordLensOriginalToken${
-                        hoveredWordPosition === row.position ? " hovered" : ""
+                        activeWordPosition === row.position ? " hovered" : ""
                       }`}
+                      onMouseEnter={() => setHoveredWordPosition(row.position)}
+                      onMouseLeave={() => setHoveredWordPosition(null)}
                     >
                       {row.original}
                       {index < data.rows.length - 1 ? " " : ""}
@@ -434,11 +490,65 @@ export default function WordLensPage() {
             <ScriptureAttribution source={data.targetSource} />
           </section>
 
+          <aside className="wordLensTransparency" aria-label="Alignment sources">
+            <p>
+              {data.alignmentSummary.totalTokens} words · {data.alignmentSummary.aiAlignedCount} AI-aligned to {data.translationName}
+              {` · ${data.alignmentSummary.lexiconFallbackCount} Strong’s lexicon`}
+              {data.alignmentSummary.unmappedCount > 0 ? ` · ${data.alignmentSummary.unmappedCount} unmapped` : ""}
+            </p>
+            <p className="muted">
+              AI alignments and nuance notes are assistive suggestions and may be mistaken.
+              Strong’s glosses and morphology come from lexical data; fallback glosses may be in English.
+              Read the Scripture above in context; AI is no substitute for Scripture, prayer, or pastoral guidance.
+            </p>
+          </aside>
+
+          <section aria-label="Interlinear word tiles">
+            <ol className="wordLensTileStrip" dir={data.sourceTranslation === "uhb" ? "rtl" : "ltr"}>
+              {data.rows.map((row) => (
+                <li
+                  key={row.position}
+                  id={`word-lens-tile-${row.position}`}
+                  className={`wordLensTile${activeWordPosition === row.position ? " active" : ""}`}
+                  onMouseEnter={() => setHoveredWordPosition(row.position)}
+                  onMouseLeave={() => setHoveredWordPosition(null)}
+                  onFocus={() => setHoveredWordPosition(row.position)}
+                  onBlur={() => setHoveredWordPosition(null)}
+                >
+                  <button
+                    type="button"
+                    className="wordLensTileButton"
+                    onClick={() => selectWord(row.position, true)}
+                    aria-controls={`word-lens-details-${row.position}`}
+                    aria-expanded={Boolean(expandedRows[row.position])}
+                    aria-label={`Word ${row.position}: ${row.original}. Show lexical details`}
+                  >
+                    <span className="wordLensTileOriginal scriptureText" lang={data.originalSource.languageIso}>{row.original}</span>
+                    <span className="muted" dir="ltr">{row.transliteration || "—"}</span>
+                    <span
+                      className={`wordLensTileGloss ${row.glossSource}`}
+                      dir={row.glossSource === "lexicon_fallback" ? "ltr" : data.targetSource.direction}
+                      lang={row.glossSource === "lexicon_fallback" ? "en" : data.targetSource.languageIso}
+                    >{row.aiTranslation || "—"}</span>
+                    <span className="wordLensGlossSource" dir="ltr">{glossSourceLabel(row.glossSource)}</span>
+                  </button>
+                  {row.strongNormalized ? (
+                    <a href={`/word-analytics?strong=${encodeURIComponent(row.strongNormalized)}`} dir="ltr">{row.strongNormalized}</a>
+                  ) : <span className="muted" dir="ltr">No Strong’s number</span>}
+                  <span className="wordLensMorphPill" dir="ltr" title={row.morph ?? undefined}>
+                    {[row.partOfSpeech && formatMorphField("partOfSpeech", row.partOfSpeech), row.long].filter(Boolean).join(" · ") || "Morphology unavailable"}
+                  </span>
+                </li>
+              ))}
+            </ol>
+          </section>
+
           <div className="wordLensTableWrap">
             <table className="wordLensTable">
+              <caption className="muted">Word details · select a word to explore its lexical data</caption>
               <thead>
                 <tr>
-                  <th>AI translation</th>
+                  <th>Aligned gloss / source</th>
                   <th>Original</th>
                   <th>Transliteration</th>
                   <th className="wordLensNoteCol">AI note</th>
@@ -454,33 +564,36 @@ export default function WordLensPage() {
                   return (
                     <Fragment key={row.position}>
                       <tr
-                        className="wordLensRow"
+                        className={`wordLensRow${activeWordPosition === row.position ? " active" : ""}`}
                         onMouseEnter={() => setHoveredWordPosition(row.position)}
                         onMouseLeave={() => setHoveredWordPosition(null)}
-                        onClick={() =>
-                          setExpandedRows((current) => ({
-                            ...current,
-                            [row.position]: !expanded
-                          }))
-                        }
+                        onFocus={() => setHoveredWordPosition(row.position)}
+                        onBlur={() => setHoveredWordPosition(null)}
+                        onClick={() => selectWord(row.position, false)}
                       >
                         <td
-                          dir={data.targetSource.direction}
-                          lang={data.targetSource.languageIso}
+                          dir={row.glossSource === "lexicon_fallback" ? "ltr" : data.targetSource.direction}
+                          lang={row.glossSource === "lexicon_fallback" ? "en" : data.targetSource.languageIso}
                         >
                           {row.aiTranslation || "-"}
+                          <span className="wordLensGlossSource" dir="ltr">{glossSourceLabel(row.glossSource)}</span>
                         </td>
                         <td
                           dir={data.originalSource.direction}
                           lang={data.originalSource.languageIso}
                         >
-                          <span>{row.original}</span>
+                          <button
+                            type="button"
+                            id={`word-lens-row-button-${row.position}`}
+                            className="linkButton"
+                            aria-expanded={expanded}
+                            aria-controls={`word-lens-details-${row.position}`}
+                          >{row.original}</button>
                         </td>
                         <td>{row.transliteration || "-"}</td>
                         <td className="wordLensNoteCol">{row.note || ""}</td>
                       </tr>
-                      {expanded ? (
-                        <tr className="wordLensDetails">
+                        <tr id={`word-lens-details-${row.position}`} className="wordLensDetails" hidden={!expanded}>
                           <td colSpan={4}>
                             <div className="wordLensDetailsGrid">
                               <div className="wordLensDetailsCol">
@@ -563,7 +676,6 @@ export default function WordLensPage() {
                             </div>
                           </td>
                         </tr>
-                      ) : null}
                     </Fragment>
                   );
                 })}

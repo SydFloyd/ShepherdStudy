@@ -1,6 +1,8 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import Link from "next/link";
+import type { Route } from "next";
 
 import { ScriptureAttribution } from "@/components/scripture-attribution";
 import type { BibleSourceInfo, BibleTranslationId } from "@/lib/bible";
@@ -10,7 +12,7 @@ import {
 } from "@/lib/passage-preview-client";
 import { buildPassagePath } from "@/lib/scripture";
 import type { PassagePreviewPayload } from "@/lib/study-client-contract";
-import { StudyRecommendation } from "@/lib/study-contract";
+import { StudyRecommendation, StudyResponsePayload } from "@/lib/study-contract";
 import { getStudySelectionTranslation } from "@/lib/study-translation";
 
 const PREVIEW_CONCURRENCY = 3;
@@ -78,6 +80,7 @@ async function fetchPreviewTasks(
 
 type Props = {
   recommendations: StudyRecommendation[];
+  relatedNeighborhoods?: StudyResponsePayload["relatedNeighborhoods"];
   translation: BibleTranslationId;
   isOpen?: boolean;
   onToggleOpen?: (open: boolean) => void;
@@ -86,6 +89,7 @@ type Props = {
 
 export function StudyRecommendations({
   recommendations,
+  relatedNeighborhoods,
   translation,
   isOpen = true,
   onToggleOpen,
@@ -194,6 +198,14 @@ export function StudyRecommendations({
 
   return (
     <article className="card studyRecommendationsCard">
+      {relatedNeighborhoods?.length ? (
+        <nav className="studyRelatedNeighborhoods" aria-label="Related exploratory neighborhoods">
+          <p className="muted">Explore related neighborhoods · algorithmic discovery aids, not doctrinal authority</p>
+          <ul>{relatedNeighborhoods.map((neighborhood) => (
+            <li key={neighborhood.id}><Link href={`/explore?node=${encodeURIComponent(neighborhood.id)}` as Route} prefetch={false}>{neighborhood.label} →</Link></li>
+          ))}</ul>
+        </nav>
+      ) : null}
       <details
         open={isOpen}
         onToggle={(event) =>

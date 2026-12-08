@@ -1,6 +1,7 @@
 # ShepherdStudy
 
-Bible study web application with personalized scripture recommendations using OpenAI.
+Bible study web application with Scripture-first, assistive AI recommendations
+through configurable OpenAI-compatible inference providers.
 
 ## Mission Guardrails
 
@@ -12,7 +13,7 @@ Its mission principles and non-negotiables are intended to remain unchanged.
 - Next.js (App Router, TypeScript)
 - NextAuth (credentials auth)
 - Prisma + PostgreSQL (Neon in production)
-- OpenAI Node SDK
+- OpenAI-compatible Node SDK transport (OpenRouter ZDR, self-hosted, or other providers)
 
 ## Features
 
@@ -46,7 +47,7 @@ npm install
 cp .env.example .env
 ```
 
-Set `NEXTAUTH_SECRET`, `OPENAI_API_KEY`, `TURNSTILE_SECRET`,
+Set `NEXTAUTH_SECRET`, the `AI_*` configuration described below, `TURNSTILE_SECRET`,
 `TURNSTILE_HOSTNAMES` (or an exact `NEXTAUTH_URL` fallback), `CRON_SECRET`, `POSTMARK_API_KEY`, and
 `POSTMARK_FROM_EMAIL`. Set `STRIPE_SECRET_KEY` to accept optional contributions
 through hosted Stripe Checkout; the publishable key is not used by this flow.
@@ -81,6 +82,143 @@ npm run dev
 ```
 
 Open `http://localhost:3000`.
+
+## Privacy-first AI configuration
+
+All inference goes through `lib/ai-provider.ts`. Configure these variables only
+on the server; never prefix them with `NEXT_PUBLIC_`. Keys, inference URLs, and
+provider settings are not returned to the browser. AI is a fallible assistant,
+never an authority or replacement for Scripture, prayer, pastors, or local church
+life. Provider changes do not change application quotas or Scripture licensing.
+
+Choose one of these blocks and replace the key/model placeholders. Restart the
+application after changing its environment. No database migration is needed.
+
+### OpenRouter ZDR
+
+```dotenv
+AI_PROVIDER="openrouter-zdr"
+AI_BASE_URL="https://openrouter.ai/api/v1"
+AI_API_KEY="replace-with-openrouter-key"
+AI_MODEL="openai/gpt-4.1-mini"
+AI_PAID_MODEL=""
+AI_ZDR_REQUIRED="true"
+AI_JSON_MODE="auto"
+AI_TIMEOUT_MS="25000"
+```
+
+Every completion includes `provider: { data_collection: "deny", zdr: true }`,
+`HTTP-Referer: https://shepstudy.com`, and `X-Title: ShepherdStudy`. These constraints
+remain on retries. No eligible endpoint means a failure; the app never retries
+with a weaker privacy policy or a different provider. Review OpenRouter's
+[ZDR policies and account settings](https://openrouter.ai/docs/guides/features/zdr),
+including retention exceptions and any Safety Retention opt-in, and select a
+model with eligible endpoints. `AI_ZDR_REQUIRED=false` cannot disable the
+constraints in `openrouter-zdr` mode. Models use OpenRouter's `publisher/model`
+identifiers; the example preserves the existing baseline model through routing.
+
+### Local / homelab inference (vLLM or Ollama)
+
+```dotenv
+AI_PROVIDER="local"
+AI_BASE_URL="http://192.168.1.50:8000/v1"
+AI_API_KEY=""
+AI_MODEL="local-model"
+AI_PAID_MODEL=""
+AI_ZDR_REQUIRED="true"
+AI_ALLOW_PRIVATE_HTTP="true"
+AI_JSON_MODE="auto"
+AI_TIMEOUT_MS="25000"
+```
+
+For vLLM, set `AI_MODEL` to its served model ID (for example, start the server
+with `--served-model-name local-model`). For Ollama, use its installed model tag
+and an endpoint such as `http://127.0.0.1:11434/v1`. A DGX Spark or 2×3090 host
+works through the same interface. The Next.js server must be able to reach the
+inference host; `localhost` refers to that server/container. A remote hosted app
+needs a private network connection to a LAN/Tailscale server.
+
+Local keys are optional; the transport uses `local-no-key` when omitted. Disable
+prompt/output logging, training pipelines, and external telemetry on the
+inference server before declaring `AI_ZDR_REQUIRED=true`. Self-hosting alone
+does not establish zero retention. `AI_ALLOW_PRIVATE_HTTP=true` explicitly permits
+unencrypted non-loopback connections in production; use it only for trusted
+private connections. Otherwise production requires HTTPS outside loopback.
+
+### Generic OpenAI-compatible ZDR / no-training API
+
+```dotenv
+AI_PROVIDER="openai-compatible"
+AI_BASE_URL="https://inference.example.com/v1"
+AI_API_KEY="replace-with-provider-key"
+AI_MODEL="provider-model-id"
+AI_PAID_MODEL=""
+AI_ZDR_REQUIRED="true"
+AI_JSON_MODE="auto"
+AI_TIMEOUT_MS="25000"
+```
+
+Replace the example endpoint/model with the provider's actual chat-completions
+API settings (for example, an eligible Venice or Fireworks deployment). Verify
+its no-training and ZDR agreement and enable any required account settings first.
+Outside OpenRouter, `AI_ZDR_REQUIRED=true` records the operator's attestation;
+the compatible API cannot negotiate or verify retention. The app does not send
+OpenRouter-specific routing fields to other services. For explicit OpenAI use,
+set `AI_PROVIDER="openai"` and `AI_API_KEY`; ZDR requires an eligible agreement
+and settings there too.
+
+### Resolution, JSON compatibility, and legacy setups
+
+| Variable | Behavior |
+| --- | --- |
+| `AI_PROVIDER` | `openrouter-zdr`, `local`, `openai-compatible`, or `openai` |
+| `AI_BASE_URL` | OpenRouter defaults to `https://openrouter.ai/api/v1`; local defaults to `http://localhost:11434/v1`; explicit OpenAI defaults to its official HTTPS API; generic requires a URL |
+| `AI_API_KEY` | Required except for `local` |
+| `AI_MODEL` | Standard model for anonymous/free traffic and paid traffic without an override |
+| `AI_PAID_MODEL` | Optional evaluated paid-tier model; otherwise uses the standard model |
+| `AI_ZDR_REQUIRED` | OpenRouter routing constraint, or operator privacy-policy attestation elsewhere; unset/false does not attest ZDR elsewhere |
+| `AI_JSON_MODE` | `auto` (default), `json_object`, or `prompt_only` |
+| `AI_ALLOW_PRIVATE_HTTP` | Only literal `true` allows production HTTP outside loopback |
+| `AI_TIMEOUT_MS` | Positive integer per-attempt timeout, default `25000`; SDK transient retries remain enabled |
+
+Without `AI_PROVIDER`, an OpenRouter host infers `openrouter-zdr`; loopback and
+RFC1918 IPv4 hosts infer `local`; other explicit URLs infer `openai-compatible`.
+Without an explicit provider or URL, the default is `openai`. Set the provider
+explicitly for private DNS/Tailscale hosts. Invalid settings fail without echoing
+their values. URLs cannot contain credentials, query parameters, or fragments.
+
+`auto` requests JSON-object mode and retries once without `response_format` only
+after an HTTP 400 explicitly rejecting that parameter. `json_object` never relaxes
+the format; `prompt_only` omits it from the first request. All modes require a
+JSON-only prompt, extract fenced/prose-wrapped JSON, and validate the result with
+Zod. Authentication, rate-limit, privacy-routing and connection errors receive
+provider-neutral messages without raw upstream details.
+
+Unset **all** the supported `AI_*` variables to retain the legacy `OPENAI_API_KEY`,
+`OPENAI_MODEL`, `OPENAI_PAID_MODEL`, `OPENAI_ORGANIZATION`, and `OPENAI_PROJECT`
+configuration. The legacy default remains `gpt-4.1-mini`. Legacy keys, organization,
+project and models are ignored when `AI_*` is configured. Provider defaults are
+`openai/gpt-4.1-mini` for OpenRouter, `local-model` for local inference, and `default`
+for generic APIs; set `AI_MODEL` to the actual served model for local/generic
+endpoints. Paid tiers retain the standard model unless explicitly overridden.
+
+`getAiPrivacyPosture()` exposes only the provider label and boolean ZDR,
+no-training and self-hosted metadata. It reports declared/enforced configuration,
+not an audit of the provider. Local/generic configurations report ZDR/no-training
+only when attested with `AI_ZDR_REQUIRED=true`; legacy OpenAI does not claim ZDR.
+
+Study inference receives prompts, relevant conversation text and selected
+references. Word Lens receives verse text and language tokens. Memorization
+inference receives saved references and the selected translation. Account IDs,
+names and emails are not attached; written recall answers are scored without AI
+and never sent for inference. Users can still include personal details in their
+own study prompts. Saved study history remains in ShepherdStudy independently
+of provider retention. See `/privacy` for disclosures.
+
+`npm run prewarm:word-lens` calls the application's Word Lens routes, which select
+`getAiModelForTier` using the **running server's** environment. Set
+`PREWARM_BASE_URL` to that app's origin; it is not the inference base URL. No AI
+credentials or provider overrides are passed by the prewarming script.
 
 ## API endpoints
 
@@ -138,8 +276,8 @@ Open `http://localhost:3000`.
 ## Notes
 
 - If not logged in, study responses are returned but not saved.
-- OpenAI model defaults to `gpt-4.1-mini` and can be overridden via `OPENAI_MODEL`.
-- Anonymous, free, and paid quota policies are separate. `OPENAI_PAID_MODEL`
+- Configure the AI provider and standard model with `AI_PROVIDER` / `AI_MODEL`.
+- Anonymous, free, and paid quota policies are separate. `AI_PAID_MODEL`
   opts paid accounts into an evaluated higher-quality model; if omitted, paid
   accounts safely retain the standard model.
 - `/study` modes:

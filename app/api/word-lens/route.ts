@@ -13,11 +13,8 @@ import {
   bibleProviderErrorResponse
 } from "@/lib/bible-provider-error";
 import { getRequestMeta, logEvent } from "@/lib/logger";
-import { getOpenAIModelForTier } from "@/lib/model-tier";
-import {
-  generateWordLensInterlinearMap,
-  generateWordLensNotes
-} from "@/lib/original-word-lens";
+import { getAiModelForTier } from "@/lib/model-tier";
+import { generateWordLensAnalysis, type WordLensAnalysisRow } from "@/lib/original-word-lens";
 import { prisma } from "@/lib/prisma";
 import { consumeQuota } from "@/lib/quota";
 import { readJsonBody, requestBodyErrorResponse } from "@/lib/request-body";
@@ -25,6 +22,12 @@ import { getRequestId } from "@/lib/request-context";
 import { captureServerException } from "@/lib/sentry";
 import { isPrismaDatabaseUnavailableError } from "@/lib/prisma-errors";
 import { extractStrongCandidates } from "@/lib/strongs";
+import {
+  computeAlignmentSummary,
+  reconcileWordLensRows,
+  type WordLensAlignmentSummary,
+  type WordLensGlossSource
+} from "@/lib/word-lens-alignment";
 import {
   buildWordLensCacheKey,
   getWordLensPromptVersion,
@@ -63,6 +66,7 @@ type WordLensPayload = {
     position: number;
     original: string;
     aiTranslation: string;
+    glossSource: WordLensGlossSource;
     transliteration: string;
     note: string;
     lemma: string | null;
@@ -78,6 +82,7 @@ type WordLensPayload = {
     state: string;
     long: string;
   }>;
+  alignmentSummary: WordLensAlignmentSummary;
   notice: string | null;
   previousReference: string | null;
   nextReference: string | null;
@@ -89,7 +94,8 @@ type WordLensMapPayload = {
   translationName: string;
   targetSource: BibleSourceInfo;
   selectedVerse: { verse: number; text: string };
-  rows: Array<{ position: number; aiTranslation: string }>;
+  rows: Array<{ position: number; aiTranslation: string; glossSource: WordLensGlossSource }>;
+  alignmentSummary: WordLensAlignmentSummary;
 };
 
 function withoutLicensedTargetText<
@@ -205,7 +211,7 @@ export async function POST(req: Request) {
       );
     }
 
-    const model = getOpenAIModelForTier(quotaDecision.tier);
+    const model = getAiModelForTier(quotaDecision.tier);
     const promptVersion = getWordLensPromptVersion();
     const requestCacheCoordinates = getWordLensCacheCoordinates(input);
     const requestCacheKey = requestCacheCoordinates
@@ -350,6 +356,14 @@ export async function POST(req: Request) {
       }
     }
     const lexiconByStrong = new Map(lexiconRows.map((row) => [row.strong, row]));
+    const wordsWithHints = context.sourceWords.map((word) => {
+      const strong = extractStrongCandidates(word.strong)[0];
+      const lexicon = strong ? lexiconByStrong.get(strong) : undefined;
+      return {
+        ...word,
+        lexiconHint: compactGloss(lexicon?.kjvDef) || compactGloss(lexicon?.strongsDef)
+      };
+    });
 
     logEvent("info", "word_lens.ai_input", {
       ...requestMeta,
@@ -359,47 +373,35 @@ export async function POST(req: Request) {
       targetTranslation: context.translation
     });
 
-    const [mapResult, notesResult] = await Promise.allSettled([
-      generateWordLensInterlinearMap({
+    let analysisRows: WordLensAnalysisRow[] = [];
+    try {
+      analysisRows = await generateWordLensAnalysis({
         reference: context.reference,
         sourceTranslationName: context.sourceTranslationName,
         sourceVerseText: context.sourceText,
         targetTranslationName: context.translationName,
         targetVerseText: context.selectedVerse.text,
-        words: context.sourceWords,
+        targetLanguageName: context.targetSource.languageName,
+        targetLanguageIso: context.targetSource.languageIso,
+        targetDirection: context.targetSource.direction,
+        words: wordsWithHints,
         model
-      }),
-      generateWordLensNotes({
-        reference: context.reference,
-        sourceTranslationName: context.sourceTranslationName,
-        sourceVerseText: context.sourceText,
-        targetTranslationName: context.translationName,
-        targetVerseText: context.selectedVerse.text,
-        words: context.sourceWords,
-        model
-      })
-    ]);
-
-    const mapRows = mapResult.status === "fulfilled" ? mapResult.value : [];
-    const rawNoteRows = notesResult.status === "fulfilled" ? notesResult.value : [];
-    const noteRows = sanitizeNoteRows(rawNoteRows);
-
-    if (mapResult.status === "rejected") {
-      logEvent("warn", "word_lens.map_fallback", {
-        ...requestMeta,
-        reference: context.reference,
-        error: mapResult.reason
       });
-    }
-    if (notesResult.status === "rejected") {
-      logEvent("warn", "word_lens.notes_fallback", {
+    } catch (error) {
+      logEvent("warn", "word_lens.analysis_fallback", {
         ...requestMeta,
         reference: context.reference,
-        error: notesResult.reason
+        error
       });
     }
 
-    const mapByPosition = new Map(mapRows.map((row) => [row.position, row]));
+    const reconciledRows = reconcileWordLensRows({
+      sourceWords: context.sourceWords,
+      aiRows: analysisRows,
+      lexiconGlosses: new Map(wordsWithHints.map((word) => [word.position, word.lexiconHint]))
+    });
+    const noteRows = sanitizeNoteRows(reconciledRows);
+    const mapByPosition = new Map(reconciledRows.map((row) => [row.position, row]));
     const notesByPosition = new Map(noteRows.map((row) => [row.position, row]));
 
     const rows = context.sourceWords.map((word) => {
@@ -407,7 +409,6 @@ export async function POST(req: Request) {
       const noteRow = notesByPosition.get(word.position);
       const primaryStrong = extractStrongCandidates(word.strong)[0] ?? null;
       const lexicon = primaryStrong ? lexiconByStrong.get(primaryStrong) : null;
-      const lexiconGloss = compactGloss(lexicon?.kjvDef ?? lexicon?.strongsDef ?? null);
       const morph = parseMorphFields({
         sourceTranslation: context.sourceTranslation,
         morph: word.morph
@@ -416,7 +417,8 @@ export async function POST(req: Request) {
       return {
         position: word.position,
         original: word.text,
-        aiTranslation: mapRow?.aiTranslation?.trim() || lexiconGloss,
+        aiTranslation: mapRow?.aiTranslation ?? "",
+        glossSource: mapRow?.glossSource ?? "unmapped",
         transliteration: transliterateToken({
           sourceTranslation: context.sourceTranslation,
           tokenText: word.text,
@@ -439,6 +441,7 @@ export async function POST(req: Request) {
       };
     });
 
+    const alignmentSummary = computeAlignmentSummary(rows, context.selectedVerse.text);
     const payload: WordLensPayload = {
       reference: context.reference,
       chapterReference: context.chapterReference,
@@ -451,6 +454,7 @@ export async function POST(req: Request) {
       originalSource: context.originalSource,
       sourceText: context.sourceText,
       rows,
+      alignmentSummary,
       notice: context.notice,
       previousReference: context.previousReference,
       nextReference: context.nextReference
@@ -487,8 +491,10 @@ export async function POST(req: Request) {
       selectedVerse: context.selectedVerse,
       rows: rows.map((row) => ({
         position: row.position,
-        aiTranslation: row.aiTranslation
-      }))
+        aiTranslation: row.aiTranslation,
+        glossSource: row.glossSource
+      })),
+      alignmentSummary
     };
     await writeWordLensCache({
       cacheKey: mapCacheKey,
@@ -516,7 +522,7 @@ export async function POST(req: Request) {
     logEvent("info", "word_lens.ai_output", {
       ...requestMeta,
       reference: context.reference,
-      mapRowsCount: mapRows.length,
+      mapRowsCount: analysisRows.length,
       noteRowsCount: noteRows.length,
       finalRowsCount: rows.length
     });

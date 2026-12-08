@@ -3,7 +3,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { prisma } from "@/lib/prisma";
 
 const CACHE_TTL_HOURS = Number(process.env.WORD_LENS_CACHE_TTL_HOURS ?? 168);
-const PROMPT_VERSION = "word-lens-v7";
+const PROMPT_VERSION = "word-lens-v8";
 const CACHE_ALIAS_VERSION = 1;
 
 type WordLensCacheAlias = {

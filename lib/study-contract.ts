@@ -94,6 +94,7 @@ export type StudyResponsePayload = {
   passages?: StudyPassageResult[];
   passage: StudyPassageResult | null;
   recommendations: StudyRecommendation[];
+  relatedNeighborhoods?: Array<{ id: string; label: string; keywords: string[] }>;
   providerNotice?: string;
   saved: boolean;
   thread?: {

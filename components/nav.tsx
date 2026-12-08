@@ -72,7 +72,7 @@ export function Nav() {
 
   return (
     <nav className="nav">
-      <Link href={studyHref} className="brand" onClick={triggerNewStudyIfOnStudy}>
+      <Link href="/" className="brand">
         <span className="brandText">{"\u2020"} ShepherdStudy</span>
       </Link>
       <div className="navMobileMenu" ref={mobileMenuRef}>
@@ -90,6 +90,7 @@ export function Nav() {
         </button>
         {mobileMenuOpen ? (
           <div className="navMobileDropdown" role="menu">
+            <Link href="/read" className={navLinkClass("/read")} role="menuitem">Read</Link>
             <Link
               href={studyHref}
               className={navLinkClass("/study")}
@@ -97,6 +98,12 @@ export function Nav() {
               role="menuitem"
             >
               Study
+            </Link>
+            <Link href="/search" className={navLinkClass("/search")} role="menuitem">
+              Search
+            </Link>
+            <Link href="/explore" className={navLinkClass("/explore")} role="menuitem">
+              Explore
             </Link>
             <Link href="/compare" className={navLinkClass("/compare")} role="menuitem">
               Compare
@@ -141,12 +148,19 @@ export function Nav() {
         ) : null}
       </div>
       <div className="navLinks">
+        <Link href="/read" className={navLinkClass("/read")}>Read</Link>
         <Link
           href={studyHref}
           className={navLinkClass("/study")}
           onClick={triggerNewStudyIfOnStudy}
         >
           Study
+        </Link>
+        <Link href="/search" className={navLinkClass("/search")}>
+          Search
+        </Link>
+        <Link href="/explore" className={navLinkClass("/explore")}>
+          Explore
         </Link>
         <Link href="/compare" className={navLinkClass("/compare")}>
           Compare

@@ -1,10 +1,12 @@
-import OpenAI from "openai";
+import type OpenAI from "openai";
 import { z } from "zod";
 
 import { extractScriptureReferencesFromText } from "@/lib/scripture";
 import { StudyMode } from "@/lib/study-contract";
-import { getOpenAIModelForTier } from "@/lib/model-tier";
+import { createAiJsonCompletion } from "@/lib/ai-provider";
+import { getAiModelForTier } from "@/lib/model-tier";
 import type { QuotaTier } from "@/lib/quota";
+import type { GroundedStudyCandidates } from "@/lib/knowledge-tree-contract";
 
 const recommendationSchema = z.object({
   reference: z.string().min(1)
@@ -25,8 +27,6 @@ You are a biblical study assistant.
 Return only valid JSON with this shape:
 {
   "answer": "direct response to the user's prompt in plain text",
-  // "context": "disabled for now",
-  // "relevance": "disabled for now",
   "recommendations": [
     {
       "reference": "Book Chapter:Verse"
@@ -38,6 +38,8 @@ Rules:
 - Keep references orthodox and scripture-focused.
 - Avoid speculative claims.
 - Keep answer concise and practical.
+- Scripture is primary. AI and algorithmic neighborhoods are exploratory aids, never doctrinal authority; encourage prayer, obedience, and life with the local church when relevant.
+- When verified candidate passages from ShepherdStudy's semantic index are supplied, you may draw from them or go beyond them anywhere in the Protestant canon. Their statistical labels and proximity do not establish interpretation or agreement. Check relevance in context and return canonical English references.
 - Assume the user is a Christian believer seeking faithful understanding and obedience.
 - Use a warm, humble, convictional Christian tone instead of detached or agnostic framing.
 - For apologetics questions, answer from a historic orthodox Christian perspective with Scripture-grounded reasons.
@@ -195,23 +197,6 @@ function mergeRecommendations(input: {
   return merged;
 }
 
-function getClient(): OpenAI {
-  if (!process.env.OPENAI_API_KEY) {
-    throw new Error("OPENAI_API_KEY is not configured.");
-  }
-
-  const organization = process.env.OPENAI_ORGANIZATION?.trim();
-  const project = process.env.OPENAI_PROJECT?.trim();
-
-  return new OpenAI({
-    apiKey: process.env.OPENAI_API_KEY,
-    organization: organization || undefined,
-    project: project || undefined,
-    maxRetries: 2,
-    timeout: 20000
-  });
-}
-
 export async function generateStudyRecommendations(input: {
   mode: StudyMode;
   passage?: string;
@@ -222,9 +207,9 @@ export async function generateStudyRecommendations(input: {
     content: string;
   }>;
   tier?: QuotaTier;
+  groundedCandidates?: GroundedStudyCandidates;
 }): Promise<StudyResponse> {
-  const client = getClient();
-  const model = getOpenAIModelForTier(input.tier ?? "ANONYMOUS");
+  const model = getAiModelForTier(input.tier ?? "ANONYMOUS");
 
   const passages = (input.passages ?? []).filter((item) => item.trim().length > 0);
   const passageList =
@@ -243,6 +228,11 @@ Mode guidance:
 - passage_only: explain the passage theme and practical obedience steps.
 - prompt_only: answer the question broadly from Scripture with strong cross-reference coverage and gentle believer-oriented apologetics when relevant.
 - passage_and_prompt: explicitly connect the question to this passage and then broaden with related Scripture.
+${input.groundedCandidates?.passages.length ? `
+Verified candidate passages from ShepherdStudy's semantic index (WEB snippets; optional discovery aids, not exhaustive coverage or doctrinal authority):
+${JSON.stringify(input.groundedCandidates)}
+Use these candidates when relevant, or go beyond them. Return canonical English Scripture references only in recommendations.
+` : ""}
   `.trim();
 
   const historyMessages: OpenAI.Chat.Completions.ChatCompletionMessageParam[] =
@@ -251,23 +241,15 @@ Mode guidance:
       content: message.content
     }));
 
-  const completion = await client.chat.completions.create({
+  const response = await createAiJsonCompletion({
     model,
-    response_format: { type: "json_object" },
+    schema: studyResponseSchema,
     messages: [
       { role: "system", content: systemPrompt },
       ...historyMessages,
       { role: "user", content: userPrompt }
-      ]
+    ]
   });
-
-  const content = completion.choices[0]?.message?.content;
-  if (!content) {
-    throw new Error("Model returned an empty response.");
-  }
-
-  const parsed = JSON.parse(content);
-  const response = studyResponseSchema.parse(parsed);
   const sanitized = stripLeakedRecommendationBlock(response.answer);
   const mergedRecommendations = mergeRecommendations({
     recommendations: response.recommendations,

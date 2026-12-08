@@ -1,7 +1,7 @@
-import OpenAI from "openai";
 import { z } from "zod";
 
-import { getOpenAIModelForTier } from "@/lib/model-tier";
+import { createAiJsonCompletion } from "@/lib/ai-provider";
+import { getAiModelForTier } from "@/lib/model-tier";
 import type { MemorizationRecommendation } from "@/lib/memorization-data";
 import type { QuotaTier } from "@/lib/quota";
 
@@ -17,30 +17,15 @@ const responseSchema = z.object({
     .max(7)
 });
 
-function getClient() {
-  const apiKey = process.env.OPENAI_API_KEY?.trim();
-  if (!apiKey) {
-    throw new Error("OPENAI_API_KEY is not configured.");
-  }
-
-  return new OpenAI({
-    apiKey,
-    organization: process.env.OPENAI_ORGANIZATION?.trim() || undefined,
-    project: process.env.OPENAI_PROJECT?.trim() || undefined,
-    maxRetries: 2,
-    timeout: 20_000
-  });
-}
-
 export async function generateMemorizationRecommendations(input: {
   savedReferences: string[];
   translation: string;
   tier: QuotaTier;
 }): Promise<{ model: string; recommendations: MemorizationRecommendation[] }> {
-  const model = getOpenAIModelForTier(input.tier);
-  const completion = await getClient().chat.completions.create({
+  const model = getAiModelForTier(input.tier);
+  const response = await createAiJsonCompletion({
     model,
-    response_format: { type: "json_object" },
+    schema: responseSchema,
     messages: [
       {
         role: "system",
@@ -53,13 +38,8 @@ export async function generateMemorizationRecommendations(input: {
     ]
   });
 
-  const content = completion.choices[0]?.message?.content;
-  if (!content) {
-    throw new Error("Model returned empty memorization recommendations.");
-  }
-
   return {
     model,
-    recommendations: responseSchema.parse(JSON.parse(content)).recommendations
+    recommendations: response.recommendations
   };
 }
