@@ -1,17 +1,18 @@
 import { getLocalBibleVersion, toBibleSourceInfo, type BibleSourceInfo } from "@/lib/bible";
 import type { WordLensResolvedContext } from "@/lib/word-lens-data";
+import * as originalWordLens from "@/lib/original-word-lens";
 
 const mocks = vi.hoisted(() => ({
   completion: vi.fn(), context: vi.fn(), quota: vi.fn(), lexicon: vi.fn(),
-  readCache: vi.fn(), writeCache: vi.fn(), alias: vi.fn(), usage: vi.fn()
+  session: vi.fn(), user: vi.fn(), activeUser: vi.fn(), model: vi.fn(), readCache: vi.fn(), writeCache: vi.fn(), alias: vi.fn(), usage: vi.fn()
 }));
-vi.mock("next-auth", () => ({ getServerSession: async () => null }));
+vi.mock("next-auth", () => ({ getServerSession: mocks.session }));
 vi.mock("@/lib/auth", () => ({ authOptions: {} }));
-vi.mock("@/lib/session-user", () => ({ resolveActiveUserId: async () => null }));
+vi.mock("@/lib/session-user", () => ({ resolveActiveUserId: mocks.activeUser }));
 vi.mock("@/lib/quota", () => ({ consumeQuota: mocks.quota }));
 vi.mock("@/lib/ai-provider", () => ({ createAiJsonCompletion: mocks.completion }));
-vi.mock("@/lib/model-tier", () => ({ getAiModelForTier: () => "tier-model" }));
-vi.mock("@/lib/prisma", () => ({ prisma: { bibleLexicon: { findMany: mocks.lexicon } } }));
+vi.mock("@/lib/model-tier", () => ({ getAiModelForTier: mocks.model }));
+vi.mock("@/lib/prisma", () => ({ prisma: { user: { findUnique: mocks.user }, bibleLexicon: { findMany: mocks.lexicon } } }));
 vi.mock("@/lib/word-lens-data", async (importOriginal) => ({
   ...await importOriginal<typeof import("@/lib/word-lens-data")>(), resolveWordLensContext: mocks.context
 }));
@@ -47,12 +48,15 @@ function context(translation = "web"): WordLensResolvedContext {
   };
 }
 
-const post = (handler: typeof fullPost, translation = "web") => handler(new Request("http://localhost/api/word-lens", {
-  method: "POST", body: JSON.stringify({ reference: "John 1:1", translation })
+const post = (handler: typeof fullPost, translation = "web", mode?: "lexical" | "ai") => handler(new Request("http://localhost/api/word-lens", {
+  method: "POST", body: JSON.stringify({ reference: "John 1:1", translation, mode })
 }));
 
 beforeEach(() => {
   Object.values(mocks).forEach((mock) => mock.mockReset());
+  mocks.session.mockResolvedValue(null);
+  mocks.activeUser.mockResolvedValue(null);
+  mocks.model.mockReturnValue("tier-model");
   mocks.quota.mockResolvedValue({ allowed: true, tier: "ANONYMOUS" });
   mocks.context.mockImplementation(({ translation }: { translation: string }) => ({ ok: true, data: context(translation) }));
   mocks.readCache.mockResolvedValue(null);
@@ -69,7 +73,7 @@ describe("single-call Word Lens analysis", () => {
     expect(response.status).toBe(200);
     const payload = await response.json();
     expect(mocks.completion).toHaveBeenCalledTimes(1);
-    expect(payload).toMatchObject({ reference: "John 1:1", chapterReference: "John 1", sourceTranslation: "ugnt", cached: false });
+    expect(payload).toMatchObject({ reference: "John 1:1", chapterReference: "John 1", sourceTranslation: "ugnt", mode: "ai", cached: false });
     expect(payload.rows).toMatchObject([
       { position: 1, original: "Ἐν", aiTranslation: "In", glossSource: "ai_aligned", strongNormalized: "G1722", transliteration: expect.any(String), partOfSpeech: expect.any(String) },
       { position: 2, aiTranslation: "beginning", glossSource: "lexicon_fallback", note: "" },
@@ -181,5 +185,74 @@ describe.each([["full", fullPost], ["map", mapPost]] as const)("%s route ESV cac
     expect(mocks.readCache).not.toHaveBeenCalled();
     expect(mocks.context).not.toHaveBeenCalled();
     expect(mocks.completion).not.toHaveBeenCalled();
+  });
+});
+
+
+describe("zero-AI lexical interlinear", () => {
+  it("succeeds without quota, AI generation or cache writes, even when the AI allowance is exhausted", async () => {
+    const generate = vi.spyOn(originalWordLens, "generateWordLensAnalysis");
+    mocks.quota.mockResolvedValue({ allowed: false, reason: "daily_limit" });
+    const response = await post(fullPost, "web", "lexical");
+    expect(response.status).toBe(200);
+    const payload = await response.json();
+    expect(payload).toMatchObject({ mode: "lexical", cached: false, alignmentSummary: { aiAlignedCount: 0, lexiconFallbackCount: 2 } });
+    expect(payload.rows.map((row: { note: string }) => row.note)).toEqual(["", "", ""]);
+    expect(mocks.quota).not.toHaveBeenCalled();
+    expect(mocks.completion).not.toHaveBeenCalled();
+    expect(generate).not.toHaveBeenCalled();
+    expect(mocks.writeCache).not.toHaveBeenCalled();
+    generate.mockRestore();
+  });
+
+  it.each(["request", "canonical"])("serves an existing %s AI cache entry free of quota", async (kind) => {
+    const warmed = await (await post(fullPost)).json();
+    mocks.quota.mockClear(); mocks.completion.mockClear(); mocks.context.mockClear();
+    if (kind === "request") mocks.readCache.mockResolvedValue(warmed);
+    else mocks.readCache.mockResolvedValueOnce(null).mockResolvedValueOnce(warmed);
+    const payload = await (await post(fullPost, "web", "lexical")).json();
+    expect(payload).toMatchObject({ mode: "ai", cached: true, rows: warmed.rows });
+    expect(mocks.quota).not.toHaveBeenCalled();
+    expect(mocks.completion).not.toHaveBeenCalled();
+    if (kind === "request") expect(mocks.context).not.toHaveBeenCalled();
+  });
+
+  it("checks the authenticated user's tier model as well as the anonymous model", async () => {
+    const warmed = await (await post(fullPost)).json();
+    mocks.session.mockResolvedValue({ user: { id: "paid-reader" } });
+    mocks.activeUser.mockResolvedValue("paid-reader");
+    mocks.user.mockResolvedValue({ accountTier: "PAID" });
+    mocks.model.mockImplementation((tier) => tier === "PAID" ? "paid-model" : "anonymous-model");
+    mocks.readCache.mockResolvedValueOnce(null).mockResolvedValueOnce(warmed);
+    mocks.quota.mockClear(); mocks.completion.mockClear(); mocks.context.mockClear();
+    expect(await (await post(fullPost, "web", "lexical")).json()).toMatchObject({ mode: "ai", cached: true });
+    expect(mocks.model).toHaveBeenCalledWith("ANONYMOUS");
+    expect(mocks.model).toHaveBeenCalledWith("PAID");
+    expect(mocks.readCache.mock.calls.at(-1)?.[0].cacheKey).not.toBe(mocks.readCache.mock.calls.at(-2)?.[0].cacheKey);
+    expect(mocks.quota).not.toHaveBeenCalled(); expect(mocks.completion).not.toHaveBeenCalled(); expect(mocks.context).not.toHaveBeenCalled();
+  });
+
+  it("hydrates cached ESV text through the provider without consuming AI allowance", async () => {
+    const warmed = await (await post(fullPost, "esv")).json();
+    mocks.readCache.mockResolvedValue({ ...warmed, selectedVerse: { verse: 1, text: "" } });
+    mocks.quota.mockClear(); mocks.completion.mockClear(); mocks.context.mockClear();
+    const payload = await (await post(fullPost, "esv", "lexical")).json();
+    expect(payload).toMatchObject({ mode: "ai", cached: true, selectedVerse: warmed.selectedVerse });
+    expect(mocks.context).toHaveBeenCalledTimes(1);
+    expect(mocks.quota).not.toHaveBeenCalled(); expect(mocks.completion).not.toHaveBeenCalled();
+  });
+
+  it("does not label an AI fallback-only cache entry as AI-aligned", async () => {
+    const lexical = await (await post(fullPost, "web", "lexical")).json();
+    mocks.readCache.mockResolvedValue(lexical);
+    expect(await (await post(fullPost, "web", "lexical")).json()).toMatchObject({ mode: "lexical", cached: false });
+    expect(mocks.quota).not.toHaveBeenCalled(); expect(mocks.completion).not.toHaveBeenCalled();
+  });
+
+  it("retains AI quota enforcement when mode is explicitly ai", async () => {
+    mocks.quota.mockResolvedValue({ allowed: false, reason: "daily_limit", retryAfterSeconds: 60 });
+    expect((await post(fullPost, "web", "ai")).status).toBe(429);
+    expect(mocks.quota).toHaveBeenCalledTimes(1);
+    expect(mocks.readCache).not.toHaveBeenCalled();
   });
 });

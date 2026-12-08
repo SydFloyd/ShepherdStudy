@@ -31,6 +31,7 @@ type PageProps = {
   searchParams: Promise<{
     ref?: string | string[];
     translation?: string | string[];
+    parallel?: string | string[];
   }>;
 };
 
@@ -218,31 +219,68 @@ export default async function PassagePage({ params, searchParams }: PageProps) {
         }
       : null;
 
-  // A parallel ESV quotation shares this page's allowance with the chapter.
-  // If another quotation would exceed it, the drawer points to the verse here.
+  const parsedParallel = bibleTranslationIdSchema.safeParse(firstQueryValue(resolvedSearchParams.parallel));
+  const parallelTranslation = parsedParallel.success && parsedParallel.data !== translation ? parsedParallel.data : undefined;
+  let parallelData: ChapterFetchResult["data"] = null;
+  let parallelError: string | undefined;
+  if (parallelTranslation) {
+    // A page with two DBS columns uses the same read authorization as its primary.
+    const allowed = !isDbsTranslation(parallelTranslation) || isDbsTranslation(translation) ||
+      (await consumeDbsReadRateLimit({ headers: await headers() })).allowed;
+    if (allowed) {
+      const result = await getChapter(allCandidates, chapter, parallelTranslation);
+      parallelData = result.data;
+      parallelError = result.data ? undefined : result.error ?? "Could not load this chapter from the selected Bible edition.";
+    } else {
+      parallelError = "Too many Bible text requests. Please wait a few minutes before loading this parallel chapter.";
+    }
+  }
+
+  // The provider enforces the primary chapter's limits. Reserve its quotation
+  // again here so both columns and any repeated drawer verse share one page budget.
+  const budget = new EsvDisplayBudget();
   const esvSelection = toEsvDisplaySelection({
-    translation: chapterData.source.translation,
-    source: chapterData.source,
-    reference: chapterData.reference,
-    verses: chapterData.verses
+    translation: chapterData.source.translation, source: chapterData.source,
+    reference: chapterData.reference, verses: chapterData.verses
   });
   let allowRepeatedEsv = true;
-  if (esvSelection) {
-    try {
-      allowRepeatedEsv = await new EsvDisplayBudget().reserve({
-        ...esvSelection, verseCount: esvSelection.verseCount + 1
-      });
-    } catch {
-      allowRepeatedEsv = false;
+  try {
+    const primaryReserved = await budget.reserve(esvSelection);
+    if (!primaryReserved) return <section className="card">
+      <h1>Passage unavailable</h1>
+      <p>The ESV chapter exceeds the per-page quotation limits. Choose another translation.</p>
+      <PassageVersionSelect currentValue={translation} />
+    </section>;
+    const parallelSelection = parallelData ? toEsvDisplaySelection({
+      translation: parallelData.source.translation, source: parallelData.source,
+      reference: parallelData.reference, verses: parallelData.verses
+    }) : null;
+    if (parallelSelection && !await budget.reserve(parallelSelection)) {
+      parallelData = null;
+      parallelError = "The parallel ESV chapter exceeds the per-page quotation limits. Choose another translation.";
+    } else {
+      const displayedEsv = esvSelection ?? parallelSelection;
+      if (displayedEsv && primaryReserved) {
+        allowRepeatedEsv = await budget.reserve({ bookOrder: displayedEsv.bookOrder, verseCount: 1 });
+      }
+    }
+  } catch {
+    allowRepeatedEsv = false;
+    if (parallelData?.source.provider === "esv") {
+      parallelData = null;
+      parallelError = "Unable to verify the ESV quotation allowance. Choose another parallel translation or retry.";
     }
   }
 
   return (
     <PassageReader
-      key={`${highlightedBook}-${chapter}-${chapterData.source.translation}-${ref ?? ""}`}
+      key={`${highlightedBook}-${chapter}-${chapterData.source.translation}-${parallelTranslation ?? ""}-${ref ?? ""}`}
       book={highlightedBook}
       chapter={chapter}
       data={chapterData}
+      parallelData={parallelData}
+      parallelTranslation={parallelTranslation}
+      parallelError={parallelError}
       highlightRange={highlightRange}
       allowRepeatedEsv={allowRepeatedEsv}
     />

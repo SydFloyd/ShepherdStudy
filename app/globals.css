@@ -3027,6 +3027,48 @@ button:disabled {
   font-size: 0.88rem;
 }
 
+.readerVersionControls, .wordLensModeBar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+
+.readerVersionControls { justify-content: flex-end; }
+.readerVersionControls .passageVersionSelect { flex: 1 1 190px; min-width: 0; }
+.wordLensModeBar { margin-block: 14px; }
+.interlinearModeBadge, .parallelVerseLabel {
+  font-size: 0.75rem;
+  border: 1px solid var(--stroke);
+  border-radius: 5px;
+  padding: 3px 7px;
+  color: var(--ink);
+}
+.hasParallelChapter .readerMain { max-width: 1200px; }
+.parallelChapterGrid, .parallelVersePair {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+.parallelChapterGrid { gap: 0 24px; }
+.parallelColumnHeading { font-weight: 600; padding-block: 10px; border-bottom: 1px solid var(--stroke); }
+.parallelVersePair { grid-column: 1 / -1; gap: 24px; border-bottom: 1px solid var(--stroke); }
+.parallelVerseCell { min-width: 0; padding-block: 14px; overflow-wrap: anywhere; }
+.parallelVerseCell .readerVerse { display: block; line-height: var(--reading-line-height, 1.9); }
+.parallelVerseLabel { display: none; }
+.parallelChapterError { padding: 12px; border: 1px solid var(--stroke); }
+.chapterAttributions { display: grid; gap: 8px; }
+:root[data-theme="high-contrast"] .parallelVersePair { border-bottom-width: 2px; }
+
+@media (max-width: 767px) {
+  .readerHeading { flex-wrap: wrap; }
+  .readerVersionControls { width: 100%; justify-content: flex-start; }
+  .parallelChapterGrid, .parallelVersePair { grid-template-columns: minmax(0, 1fr); gap: 0; }
+  .parallelColumnHeading { display: none; }
+  .parallelVerseLabel { display: inline-block; margin-block-end: 8px; }
+  .parallelVerseCell + .parallelVerseCell { padding-block-start: 0; }
+}
+
 .chapterNavigation {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
@@ -4043,6 +4085,12 @@ input::placeholder, textarea::placeholder { color: var(--muted); opacity: 1; }
   .scriptureText, .readerScripture, .drawerScripture, .compareText, .lexiconEnglish { font-size: 12pt; line-height: 1.7; }
   .readerVerse { padding: 0; }
   .readerHeading { display: block; }
+  .readerVersionControls, .wordLensModeBar { display: none !important; }
+  .parallelChapterGrid, .parallelVersePair { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0 18pt; }
+  .parallelColumnHeading { display: block; }
+  .parallelVersePair { break-inside: avoid; }
+  .parallelVerseCell { padding-block: 6pt; }
+  .parallelVerseLabel { display: none; }
   .compareGrid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 18pt; }
   .parallelTranslationRow { display: grid; grid-template-columns: 100pt minmax(0, 1fr); gap: 12pt; padding: 8pt 0; }
   .parallelVerse, .parallelTranslationRow, tr { break-inside: avoid; }

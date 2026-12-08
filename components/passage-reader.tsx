@@ -2,14 +2,14 @@
 
 import Link from "next/link";
 import type { Route } from "next";
-import { useRouter } from "next/navigation";
-import { useCallback, useEffect, useId, useRef, useState } from "react";
+import { usePathname, useRouter, useSearchParams } from "next/navigation";
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 
 import { PassageVersionSelect } from "@/components/passage-version-select";
 import { ScriptureAttribution } from "@/components/scripture-attribution";
 import { RelatedVersePreviews } from "@/components/semantic-verse-previews";
 import { useQuickJump } from "@/components/quick-jump-palette";
-import type { BibleSourceInfo } from "@/lib/bible";
+import { isOldTestamentBook, type BibleSourceInfo } from "@/lib/bible";
 import { BIBLE_BOOKS, getAdjacentChapter, getBibleBook } from "@/lib/bible-books";
 import { isEditableTarget } from "@/lib/keyboard-navigation";
 import { buildPassagePath, tokenizeScriptureReferences } from "@/lib/scripture";
@@ -31,6 +31,8 @@ type ChapterData = {
 };
 
 type OriginalWords = {
+  mode?: "lexical" | "ai";
+  cached?: boolean;
   originalSource: BibleSourceInfo;
   notice: string | null;
   rows: Array<{
@@ -40,6 +42,8 @@ type OriginalWords = {
     aiTranslation: string;
     glossSource: WordLensGlossSource;
     strongNormalized: string | null;
+    strongsDef?: string;
+    long?: string;
   }>;
 };
 
@@ -55,8 +59,8 @@ function compareTranslations(translation: string) {
   return Array.from(new Set([translation, "kjv", "web", translation === "esv" ? "dbs:ENGNASB" : "esv"]));
 }
 
-function ChapterNavigation({ book, chapter, translation, position }: {
-  book: string; chapter: number; translation: string; position: "top" | "bottom";
+function ChapterNavigation({ book, chapter, translation, parallelTranslation, position }: {
+  book: string; chapter: number; translation: string; parallelTranslation?: string; position: "top" | "bottom";
 }) {
   const currentBook = getBibleBook(book) ?? BIBLE_BOOKS[0];
   const [jumpBookSlug, setJumpBookSlug] = useState(currentBook.slug);
@@ -66,6 +70,7 @@ function ChapterNavigation({ book, chapter, translation, position }: {
   const router = useRouter();
   const id = useId();
   const translationQuery = new URLSearchParams({ translation });
+  if (parallelTranslation) translationQuery.set("parallel", parallelTranslation);
 
   return (
     <nav className="chapterNavigation" aria-label={`${position === "top" ? "Top" : "Bottom"} chapter navigation`}>
@@ -126,6 +131,7 @@ function VerseStudyDrawer({ verse, reference, source, onClose, allowRepeatedEsv 
   const id = useId();
   const translation = source.translation;
   const verseQuery = new URLSearchParams({ ref: reference, translation });
+  const interlinearQuery = new URLSearchParams({ ref: reference, translation, mode: "lexical" });
   const compareQuery = new URLSearchParams({ ref: reference, translations: compareTranslations(translation).join(",") });
 
   useEffect(() => {
@@ -164,8 +170,8 @@ function VerseStudyDrawer({ verse, reference, source, onClose, allowRepeatedEsv 
     }
   }
 
-  async function loadWords() {
-    if (words || wordsRequest.current) return;
+  async function loadWords(mode: "lexical" | "ai" = "lexical") {
+    if ((words && mode === "lexical") || wordsRequest.current) return;
     const controller = new AbortController();
     wordsRequest.current = controller;
     setWordsLoading(true);
@@ -173,7 +179,7 @@ function VerseStudyDrawer({ verse, reference, source, onClose, allowRepeatedEsv 
     try {
       const response = await fetch("/api/word-lens", {
         method: "POST", headers: { "Content-Type": "application/json" }, cache: "no-store",
-        signal: controller.signal, body: JSON.stringify({ reference, translation })
+        signal: controller.signal, body: JSON.stringify({ reference, translation, mode })
       });
       const payload = await response.json();
       if (!response.ok || !Array.isArray(payload.rows) || !payload.originalSource) throw new Error(payload.error || "Unable to load original words.");
@@ -204,7 +210,7 @@ function VerseStudyDrawer({ verse, reference, source, onClose, allowRepeatedEsv 
       <p role="status" className="muted readerStatus">{copyStatus}</p>
       <nav className="scriptureActions" aria-label="Study selected verse">
         <Link prefetch={false} href={`/compare?${compareQuery}`}>Compare</Link>
-        <Link prefetch={false} href={`/word-lens?${verseQuery}`}>Full Interlinear</Link>
+        <Link prefetch={false} href={`/word-lens?${interlinearQuery}`}>Full Interlinear</Link>
         <Link prefetch={false} href={`/study?${verseQuery}`}>Study</Link>
         <Link prefetch={false} href={`/memorize?${verseQuery}`}>Memorize</Link>
       </nav>
@@ -226,6 +232,7 @@ function VerseStudyDrawer({ verse, reference, source, onClose, allowRepeatedEsv 
             onClick={() => {
               setTab(item.id);
               if (item.id === "parallel") void loadParallel();
+              if (item.id === "interlinear") void loadWords();
               if (item.id === "related") setRelatedOpened(true);
             }}>
             {item.label}
@@ -260,13 +267,15 @@ function VerseStudyDrawer({ verse, reference, source, onClose, allowRepeatedEsv 
             relatedOpened ? <RelatedVersePreviews reference={reference} translation={translation} /> : null
           ) : <>
             <p className="muted">AI alignments are assistive suggestions and may be mistaken. Strong’s lexicon glosses come from lexical data and are labeled separately. Read these helps alongside Scripture in context.</p>
-            {!words ? <>
-              <p className="muted">Loading original words uses your interlinear allowance.</p>
-              <button type="button" onClick={() => void loadWords()} disabled={wordsLoading}>{wordsLoading ? "Loading original words…" : "Load original words"}</button>
-            </> : null}
-            {wordsLoading ? <p role="status">Preparing original words…</p> : null}
-            {wordsError ? <p role="alert">{wordsError}</p> : null}
+            {wordsLoading ? <p role="status">Loading original words…</p> : null}
+            {wordsError ? <div><p role="alert">{wordsError}</p>
+              {!words ? <button type="button" className="secondary" disabled={wordsLoading} onClick={() => void loadWords()}>Retry original words</button> : null}
+            </div> : null}
             {words ? <>
+              {words.mode === "lexical" ? <div className="wordLensModeBar">
+                <button type="button" className="secondary" disabled={wordsLoading} onClick={() => void loadWords("ai")}>AI-Align to {source.title}</button>
+                <small className="muted">Uses your interlinear AI allowance.</small>
+              </div> : words.cached ? <span className="interlinearModeBadge">AI-aligned (cached)</span> : null}
               {words.notice ? <p className="muted">{words.notice}</p> : null}
               <ol className="drawerWordTiles" dir={words.originalSource.direction} aria-label="Original language words">
                 {words.rows.map((row) => (
@@ -275,13 +284,15 @@ function VerseStudyDrawer({ verse, reference, source, onClose, allowRepeatedEsv 
                     <span dir="ltr"><span className="srOnly">Transliteration: </span>{row.transliteration || "—"}</span>
                     <span dir="auto"><span className="srOnly">Gloss: </span>{row.aiTranslation || "Unmapped"}</span>
                     <small dir="ltr" className="muted">{row.glossSource === "ai_aligned" ? "AI alignment" : row.glossSource === "lexicon_fallback" ? "Strong’s lexicon" : "Unmapped"}</small>
+                    {row.long ? <small dir="ltr">{row.long}</small> : null}
+                    {row.strongsDef ? <details dir="ltr"><summary>Definition</summary>{row.strongsDef}</details> : null}
                     {row.strongNormalized ? <Link dir="ltr" prefetch={false} href={`/word-analytics?strong=${encodeURIComponent(row.strongNormalized)}`}>{row.strongNormalized}</Link> : null}
                   </li>
                 ))}
               </ol>
               <ScriptureAttribution source={words.originalSource} />
             </> : null}
-            <p><Link prefetch={false} href={`/word-lens?${verseQuery}`}>Open full interlinear →</Link></p>
+            <p><Link prefetch={false} href={`/word-lens?${interlinearQuery}`}>Open full interlinear →</Link></p>
           </>}
         </section>
       ))}
@@ -289,24 +300,46 @@ function VerseStudyDrawer({ verse, reference, source, onClose, allowRepeatedEsv 
   );
 }
 
-export function PassageReader({ book, chapter, data, highlightRange, allowRepeatedEsv = true }: {
+export function PassageReader({ book, chapter, data, parallelData, parallelTranslation, parallelError, highlightRange, allowRepeatedEsv = true }: {
   book: string;
   chapter: number;
   data: ChapterData;
+  parallelData?: ChapterData | null;
+  parallelTranslation?: string;
+  parallelError?: string;
   highlightRange: { start: number; end: number } | null;
   allowRepeatedEsv?: boolean;
 }) {
   const router = useRouter();
+  const pathname = usePathname();
+  const searchParams = useSearchParams();
   const { isOpen: quickJumpOpen } = useQuickJump();
   const [selectedVerse, setSelectedVerse] = useState<ReaderVerse | null>(null);
+  const [selectedColumn, setSelectedColumn] = useState(0);
   const verseElements = useRef(new Map<number, HTMLSpanElement>());
+  const parallelVerseElements = useRef(new Map<number, HTMLSpanElement>());
   const selectedNumber = useRef<number | null>(null);
   const closeDrawer = useCallback(() => {
     setSelectedVerse(null);
-    if (selectedNumber.current !== null) verseElements.current.get(selectedNumber.current)?.focus({ preventScroll: true });
+    if (selectedNumber.current !== null) {
+      const element = (selectedColumn === 1 ? parallelVerseElements : verseElements).current.get(selectedNumber.current)
+        ?? verseElements.current.get(selectedNumber.current);
+      element?.focus({ preventScroll: true });
+    }
     selectedNumber.current = null;
-  }, []);
+  }, [selectedColumn]);
   const translation = data.source.translation;
+  const originalTranslation = isOldTestamentBook(book) ? "uhb" : "ugnt";
+  const primaryByVerse = useMemo(() => new Map(data.verses.map((verse) => [verse.verse, verse])), [data.verses]);
+  const parallelByVerse = useMemo(() => new Map(parallelData?.verses.map((verse) => [verse.verse, verse])), [parallelData]);
+  const verseNumbers = useMemo(() => Array.from(new Set([...primaryByVerse.keys(), ...parallelByVerse.keys()])).sort((a, b) => a - b), [primaryByVerse, parallelByVerse]);
+  const navigableVerses = useMemo(() => verseNumbers.map((number) => primaryByVerse.get(number) ?? parallelByVerse.get(number)!), [verseNumbers, primaryByVerse, parallelByVerse]);
+  function changeParallel(value?: string) {
+    const query = new URLSearchParams(searchParams.toString());
+    if (value && value !== translation) query.set("parallel", value);
+    else query.delete("parallel");
+    router.push(`${pathname}?${query}` as Route);
+  }
 
   useEffect(() => {
     function onKeyDown(event: KeyboardEvent) {
@@ -318,26 +351,33 @@ export function PassageReader({ book, chapter, data, highlightRange, allowRepeat
         const destination = event.key === "[" ? adjacent.previous : adjacent.next;
         if (destination) {
           event.preventDefault();
-          router.push(`${destination.path}?${new URLSearchParams({ translation })}` as Route);
+          const query = new URLSearchParams({ translation });
+          if (parallelTranslation) query.set("parallel", parallelTranslation);
+          router.push(`${destination.path}?${query}` as Route);
         }
         return;
       }
-      if (!["j", "k", "ArrowDown", "ArrowUp"].includes(event.key) || !data.verses.length) return;
+      if (!["j", "k", "ArrowDown", "ArrowUp"].includes(event.key) || !navigableVerses.length) return;
       event.preventDefault();
       const forwards = event.key === "j" || event.key === "ArrowDown";
-      const current = data.verses.findIndex((verse) => verse.verse === selectedNumber.current);
-      const index = current < 0 ? (forwards ? 0 : data.verses.length - 1)
-        : Math.max(0, Math.min(data.verses.length - 1, current + (forwards ? 1 : -1)));
-      const verse = data.verses[index];
+      const current = navigableVerses.findIndex((verse) => verse.verse === selectedNumber.current);
+      const index = current < 0 ? (forwards ? 0 : navigableVerses.length - 1)
+        : Math.max(0, Math.min(navigableVerses.length - 1, current + (forwards ? 1 : -1)));
+      const number = navigableVerses[index].verse;
+      const verse = (selectedColumn === 1 ? parallelByVerse : primaryByVerse).get(number) ?? navigableVerses[index];
+      const nextColumn = parallelByVerse.get(number) === verse ? 1 : 0;
+      setSelectedColumn(nextColumn);
       selectedNumber.current = verse.verse;
       setSelectedVerse(verse);
-      verseElements.current.get(verse.verse)?.scrollIntoView({
+      const element = (nextColumn === 1 ? parallelVerseElements : verseElements).current.get(verse.verse)
+        ?? verseElements.current.get(verse.verse);
+      element?.scrollIntoView({
         block: "nearest", behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth"
       });
     }
     document.addEventListener("keydown", onKeyDown);
     return () => document.removeEventListener("keydown", onKeyDown);
-  }, [book, chapter, data.verses, translation, quickJumpOpen, router]);
+  }, [book, chapter, navigableVerses, primaryByVerse, parallelByVerse, selectedColumn, translation, parallelTranslation, quickJumpOpen, router]);
 
   const groups: Array<{ paragraph: number; verses: ReaderVerse[] }> = [];
   for (const verse of data.verses) {
@@ -347,16 +387,52 @@ export function PassageReader({ book, chapter, data, highlightRange, allowRepeat
   }
 
   return (
-    <section className={`passageReader${selectedVerse ? " hasVerseDrawer" : ""}`}>
+    <section className={`passageReader${parallelData ? " hasParallelChapter" : ""}${selectedVerse ? " hasVerseDrawer" : ""}`}>
       <div className="readerMain">
         <header className="readerHeading">
           <div><Link href={`/read?${new URLSearchParams({ translation })}`}>All books</Link><h1>{data.reference}</h1></div>
-          <PassageVersionSelect currentValue={translation} />
+          <div className="readerVersionControls">
+            <PassageVersionSelect currentValue={translation} />
+            {parallelTranslation ? <>
+              <PassageVersionSelect currentValue={parallelTranslation} paramName="parallel" />
+              <button type="button" className="secondary" onClick={() => changeParallel()}>Close parallel</button>
+            </> : <button type="button" className="secondary" onClick={() => changeParallel(translation === "web" ? "kjv" : "web")}>+ Parallel</button>}
+            {translation !== originalTranslation && parallelTranslation !== originalTranslation ? <button type="button" className="secondary" onClick={() => changeParallel(originalTranslation)}>
+              {originalTranslation === "uhb" ? "Original Hebrew (UHB)" : "Original Greek (UGNT)"}
+            </button> : null}
+          </div>
         </header>
-        <ChapterNavigation book={book} chapter={chapter} translation={translation} position="top" />
+        <ChapterNavigation book={book} chapter={chapter} translation={translation} parallelTranslation={parallelTranslation} position="top" />
         <article className="card readerChapter" aria-label={data.reference}>
           <p className="muted readerSelectionHint">Select a verse to study · j/k step verses · [ / ] chapters · / quick jump</p>
-          <div className="paragraphList scriptureText readerScripture" dir={data.source.direction} lang={data.source.languageIso}>
+          {parallelError ? <p role="status" className="parallelChapterError">Parallel chapter unavailable: {parallelError}</p> : null}
+          {parallelData ? <div className="parallelChapterGrid readerScripture" aria-label="Side-by-side parallel chapter">
+            <div className="parallelColumnHeading" dir={data.source.direction} lang={data.source.languageIso}>{data.translationName}</div>
+            <div className="parallelColumnHeading" dir={parallelData.source.direction} lang={parallelData.source.languageIso}>{parallelData.translationName}</div>
+            {verseNumbers.map((number) => <div className="parallelVersePair" key={number} data-verse={number}>
+              {[data, parallelData].map((column, columnIndex) => {
+                const verse = (columnIndex === 0 ? primaryByVerse : parallelByVerse).get(number);
+                const highlighted = highlightRange && number >= highlightRange.start && number <= highlightRange.end;
+                const selected = number === selectedVerse?.verse;
+                function selectVerse() { if (verse) { selectedNumber.current = number; setSelectedColumn(columnIndex); setSelectedVerse(verse); } }
+                return <div key={columnIndex} className="parallelVerseCell" dir={column.source.direction} lang={column.source.languageIso}>
+                  <span className="parallelVerseLabel">{column.translationName}</span>
+                  {verse ? <span role="button" tabIndex={0} id={`${columnIndex === 0 ? "verse" : "parallel-verse"}-${number}`}
+                    ref={(element) => {
+                      const elements = columnIndex === 0 ? verseElements.current : parallelVerseElements.current;
+                      if (element) elements.set(number, element); else elements.delete(number);
+                    }}
+                    className={`scriptureText readerVerse${highlighted ? " highlightInline" : ""}${selected ? " readerVerseSelected" : ""}`}
+                    aria-label={`${book} ${chapter}:${number} (${column.translationName}): ${verse.text.trim()}`}
+                    aria-expanded={selected} aria-controls={selected ? "verse-study-drawer" : undefined}
+                    onClick={selectVerse} onKeyDown={(event) => { if (event.key === "Enter" || event.key === " ") { event.preventDefault(); selectVerse(); } }}>
+                    <span className="verseNumber">{number}</span>{" "}{verse.text.trim()}
+                    {verse.notes.length ? <sup className="noteCounter" aria-label={`${verse.notes.length} notes`}>·</sup> : null}
+                  </span> : <span className="muted">Verse {number} is unavailable in this edition.</span>}
+                </div>;
+              })}
+            </div>)}
+          </div> : <div className="paragraphList scriptureText readerScripture" dir={data.source.direction} lang={data.source.languageIso}>
             {groups.map((group, index) => (
               <p className="paragraphText" key={`${group.paragraph}-${index}`}>
                 {group.verses.map((verse) => {
@@ -379,13 +455,14 @@ export function PassageReader({ book, chapter, data, highlightRange, allowRepeat
                 })}
               </p>
             ))}
-          </div>
-          <ScriptureAttribution source={data.source} />
+          </div>}
+          <div className="chapterAttributions"><ScriptureAttribution source={data.source} />
+          {parallelData ? <ScriptureAttribution source={parallelData.source} /> : null}</div>
         </article>
-        <ChapterNavigation book={book} chapter={chapter} translation={translation} position="bottom" />
+        <ChapterNavigation book={book} chapter={chapter} translation={translation} parallelTranslation={parallelTranslation} position="bottom" />
       </div>
-      {selectedVerse ? <VerseStudyDrawer key={selectedVerse.verse} verse={selectedVerse}
-        reference={`${book} ${chapter}:${selectedVerse.verse}`} source={data.source} onClose={closeDrawer} allowRepeatedEsv={allowRepeatedEsv} /> : null}
+      {selectedVerse ? <VerseStudyDrawer key={`${selectedVerse.verse}-${selectedColumn}`} verse={selectedVerse}
+        reference={`${book} ${chapter}:${selectedVerse.verse}`} source={selectedColumn === 1 && parallelData ? parallelData.source : data.source} onClose={closeDrawer} allowRepeatedEsv={allowRepeatedEsv} /> : null}
     </section>
   );
 }

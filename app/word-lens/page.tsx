@@ -8,6 +8,7 @@ import {
   BibleSourceInfo,
   BibleTranslationId,
   bibleTranslationIdSchema,
+  getTranslationLabel,
   DEFAULT_BIBLE_TRANSLATION
 } from "@/lib/bible";
 import { parseJsonSafe } from "@/lib/study-client-utils";
@@ -35,7 +36,11 @@ type WordLensRow = {
   long: string;
 };
 
+type WordLensMode = "lexical" | "ai";
+
 type WordLensResponse = {
+  mode?: WordLensMode;
+  cached?: boolean;
   reference: string;
   chapterReference: string;
   translation: string;
@@ -58,10 +63,11 @@ type WordLensResponse = {
 
 const DEFAULT_WORD_LENS_REFERENCE = "Genesis 1:1";
 
-function syncWordLensUrl(reference: string, translation: string) {
+function syncWordLensUrl(reference: string, translation: string, mode: WordLensMode) {
   const url = new URL(window.location.href);
   url.searchParams.set("ref", reference);
   url.searchParams.set("translation", translation);
+  url.searchParams.set("mode", mode);
   window.history.replaceState(null, "", `${url.pathname}${url.search}${url.hash}`);
 }
 
@@ -188,6 +194,7 @@ export default function WordLensPage() {
   const [translation, setTranslation] = useState<BibleTranslationId>(
     DEFAULT_BIBLE_TRANSLATION
   );
+  const [mode, setMode] = useState<WordLensMode>("ai");
   const [data, setData] = useState<WordLensResponse | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [isLoading, setIsLoading] = useState(false);
@@ -196,6 +203,7 @@ export default function WordLensPage() {
     null
   );
   const autoLoadedRef = useRef(false);
+  const lensRequest = useRef<AbortController | null>(null);
   const [selectedWordPosition, setSelectedWordPosition] = useState<number | null>(null);
   const activeWordPosition = hoveredWordPosition ?? selectedWordPosition;
 
@@ -206,27 +214,37 @@ export default function WordLensPage() {
 
   const fetchLens = useCallback(async (
     reference: string,
-    nextTranslation: BibleTranslationId
+    nextTranslation: BibleTranslationId,
+    nextMode: WordLensMode = "ai"
   ) => {
+    lensRequest.current?.abort();
+    const controller = new AbortController();
+    lensRequest.current = controller;
     setIsLoading(true);
+    setMode(nextMode);
+    setReferenceInput(reference);
+    setTranslation(nextTranslation);
     setError(null);
 
     try {
       const response = await fetch("/api/word-lens", {
         method: "POST",
+        signal: controller.signal,
         headers: {
           "Content-Type": "application/json",
           "x-source-route": "/word-lens"
         },
         body: JSON.stringify({
           reference,
-          translation: nextTranslation
+          translation: nextTranslation,
+          mode: nextMode
         })
       });
 
       const payload = (await parseJsonSafe(response)) as
         | WordLensResponse
         | { error: string };
+      if (controller.signal.aborted) return;
 
       if (!response.ok || "error" in payload) {
         setData(null);
@@ -237,17 +255,18 @@ export default function WordLensPage() {
       }
 
       setData(payload);
-      syncWordLensUrl(payload.reference, payload.translation);
+      syncWordLensUrl(payload.reference, payload.translation, nextMode);
       setReferenceInput(payload.reference);
       setTranslation(payload.translation as BibleTranslationId);
       setExpandedRows({});
       setHoveredWordPosition(null);
       setSelectedWordPosition(null);
     } catch {
+      if (controller.signal.aborted) return;
       setData(null);
       setError("Unable to load word lens.");
     } finally {
-      setIsLoading(false);
+      if (!controller.signal.aborted) { lensRequest.current = null; setIsLoading(false); }
     }
   }, []);
 
@@ -260,7 +279,7 @@ export default function WordLensPage() {
       const reference = parsed
         ? `${parsed.book} ${parsed.chapter}:${parsed.verseStart ?? 1}`
         : DEFAULT_WORD_LENS_REFERENCE;
-      void fetchLens(reference, requestedTranslation.success ? requestedTranslation.data : DEFAULT_BIBLE_TRANSLATION);
+      void fetchLens(reference, requestedTranslation.success ? requestedTranslation.data : DEFAULT_BIBLE_TRANSLATION, params.get("mode") === "lexical" ? "lexical" : "ai");
     }
     if (!autoLoadedRef.current) {
       autoLoadedRef.current = true;
@@ -276,26 +295,34 @@ export default function WordLensPage() {
     if (!reference) {
       return;
     }
-    await fetchLens(reference, translation);
+    await fetchLens(reference, translation, mode);
   }
 
   async function onTranslationChange(nextTranslation: BibleTranslationId) {
     if (isLoading) {
       return;
     }
+    setTranslation(nextTranslation);
+    if (mode === "lexical" || data?.mode === "lexical") {
+      await fetchLens(data?.reference ?? referenceInput.trim(), nextTranslation, "lexical");
+      return;
+    }
     if (!data) {
       const targetReference = referenceInput.trim();
       if (targetReference) {
-        await fetchLens(targetReference, nextTranslation);
+        await fetchLens(targetReference, nextTranslation, mode);
       }
       return;
     }
 
+    const controller = new AbortController();
+    lensRequest.current = controller;
     setIsLoading(true);
     setError(null);
     try {
       const response = await fetch("/api/word-lens/map", {
         method: "POST",
+        signal: controller.signal,
         headers: {
           "Content-Type": "application/json",
           "x-source-route": "/word-lens"
@@ -318,6 +345,7 @@ export default function WordLensPage() {
             error?: undefined;
           }
         | { error: string };
+      if (controller.signal.aborted) return;
 
       if (!response.ok || "error" in payload) {
         const nextError =
@@ -334,6 +362,8 @@ export default function WordLensPage() {
         current
           ? {
               ...current,
+              mode: "ai",
+              cached: false,
               translation: payload.translation,
               translationName: payload.translationName,
               targetSource: payload.targetSource,
@@ -354,11 +384,12 @@ export default function WordLensPage() {
           : current
       );
       setTranslation(payload.translation as BibleTranslationId);
-      syncWordLensUrl(payload.reference, payload.translation);
+      syncWordLensUrl(payload.reference, payload.translation, "ai");
     } catch {
+      if (controller.signal.aborted) return;
       setError("Unable to update translation.");
     } finally {
-      setIsLoading(false);
+      if (!controller.signal.aborted) { lensRequest.current = null; setIsLoading(false); }
     }
   }
 
@@ -398,7 +429,20 @@ export default function WordLensPage() {
             </button>
           </form>
         </div>
-        {error ? <p className="muted">{error}</p> : null}
+        <div className="wordLensModeBar" aria-label="Interlinear mode">
+          <button type="button" className="secondary" disabled={isLoading && mode === "lexical"} aria-pressed={mode === "lexical"}
+            onClick={() => void fetchLens(referenceInput.trim() || DEFAULT_WORD_LENS_REFERENCE, translation, "lexical")}>
+            Instant Lexical (No AI)
+          </button>
+          <span className="muted">Local Strong’s glosses and morphology · no AI allowance used.</span>
+        </div>
+        {error ? <div className="wordLensError" role="alert">
+          <p>{error}</p>
+          {mode === "ai" ? <button type="button" className="secondary" disabled={isLoading}
+            onClick={() => void fetchLens(referenceInput.trim() || DEFAULT_WORD_LENS_REFERENCE, translation, "lexical")}>
+            View Instant Lexical Interlinear (No AI)
+          </button> : null}
+        </div> : null}
       </article>
 
       {data ? (
@@ -412,7 +456,7 @@ export default function WordLensPage() {
                 disabled={!data.previousReference || isLoading}
                 onClick={() => {
                   if (data.previousReference) {
-                    void fetchLens(data.previousReference, translation);
+                    void fetchLens(data.previousReference, translation, mode);
                   }
                 }}
               >
@@ -424,7 +468,7 @@ export default function WordLensPage() {
                 disabled={!data.nextReference || isLoading}
                 onClick={() => {
                   if (data.nextReference) {
-                    void fetchLens(data.nextReference, translation);
+                    void fetchLens(data.nextReference, translation, mode);
                   }
                 }}
               >
@@ -438,6 +482,10 @@ export default function WordLensPage() {
             <a href={`/study?${new URLSearchParams({ ref: data.reference, translation: data.translation })}`}>Study passage</a>
             <a href="/word-analytics">Lexicon &amp; Concordance</a>
           </nav>
+          {data.mode === "lexical" ? <div className="wordLensModeBar">
+            <button type="button" disabled={isLoading} onClick={() => void fetchLens(data.reference, translation, "ai")}>AI-Align to {data.translationName || getTranslationLabel(translation)}</button>
+            <small className="muted">Dynamic multilingual alignment uses your interlinear AI allowance.</small>
+          </div> : data.cached ? <span className="interlinearModeBadge">AI-aligned (cached)</span> : null}
           {data.notice ? <p className="muted">{data.notice}</p> : null}
 
           <section className="wordLensVerseBlock">

@@ -35,58 +35,20 @@ import {
   writeWordLensCache,
   writeWordLensCacheAlias
 } from "@/lib/word-lens-cache";
-import {
-  parseMorphFields,
-  transliterateToken
-} from "@/lib/word-lens-deterministic";
+import { buildWordLensLexicalPayload, type StrongLexicon, type WordLensPayload } from "@/lib/word-lens-lexical";
 import {
   getWordLensCacheCoordinates,
-  resolveWordLensContext
+  resolveWordLensContext,
+  type WordLensResolvedContext
 } from "@/lib/word-lens-data";
 import { resolveActiveUserId } from "@/lib/session-user";
 import { trackUsageSuccess } from "@/lib/usage-tracking";
 
 const inputSchema = z.object({
   reference: z.string().trim().min(1).max(120),
-  translation: bibleTranslationIdSchema.default(DEFAULT_BIBLE_TRANSLATION)
+  translation: bibleTranslationIdSchema.default(DEFAULT_BIBLE_TRANSLATION),
+  mode: z.enum(["lexical", "ai"]).default("ai")
 });
-
-type WordLensPayload = {
-  reference: string;
-  chapterReference: string;
-  translation: string;
-  translationName: string;
-  targetSource: BibleSourceInfo;
-  selectedVerse: { verse: number; text: string };
-  sourceTranslation: string;
-  sourceTranslationName: string;
-  originalSource: BibleSourceInfo;
-  sourceText: string;
-  rows: Array<{
-    position: number;
-    original: string;
-    aiTranslation: string;
-    glossSource: WordLensGlossSource;
-    transliteration: string;
-    note: string;
-    lemma: string | null;
-    strong: string | null;
-    strongNormalized: string | null;
-    strongsDef: string;
-    kjvDef: string;
-    morph: string | null;
-    partOfSpeech: string;
-    type: string;
-    gender: string;
-    number: string;
-    state: string;
-    long: string;
-  }>;
-  alignmentSummary: WordLensAlignmentSummary;
-  notice: string | null;
-  previousReference: string | null;
-  nextReference: string | null;
-};
 
 type WordLensMapPayload = {
   reference: string;
@@ -167,15 +129,49 @@ function sanitizeNoteRows(rows: Array<{ position: number; note: string }>) {
   return cleaned.slice(0, 1);
 }
 
-function compactGloss(input: string | null | undefined) {
-  if (!input) {
-    return "";
+async function loadLexicon(context: WordLensResolvedContext): Promise<StrongLexicon[]> {
+  const strongCodes = Array.from(new Set(context.sourceWords.flatMap((word) => extractStrongCandidates(word.strong))));
+  if (!strongCodes.length) return [];
+  try {
+    return await prisma.bibleLexicon.findMany({
+      where: { strong: { in: strongCodes } },
+      select: { strong: true, lemma: true, translit: true, strongsDef: true, kjvDef: true }
+    });
+  } catch (error) {
+    logEvent("warn", "word_lens.lexicon_lookup_failed", { reference: context.reference, error });
+    return [];
   }
-  const first = input
-    .replace(/\s+/g, " ")
-    .split(/[;,.]/)[0]
-    ?.trim();
-  return first ?? "";
+}
+
+async function lexicalResponse(input: z.infer<typeof inputSchema>, userId: string | null) {
+  const models = new Set([getAiModelForTier("ANONYMOUS")]);
+  if (userId) {
+    const user = await prisma.user.findUnique({ where: { id: userId }, select: { accountTier: true } });
+    models.add(getAiModelForTier(user?.accountTier === "PAID" ? "PAID" : "FREE"));
+  }
+  const promptVersion = getWordLensPromptVersion();
+  const coordinates = getWordLensCacheCoordinates(input);
+  async function readAligned(coordinates: NonNullable<ReturnType<typeof getWordLensCacheCoordinates>>) {
+    for (const model of models) {
+      const cached = await readWordLensCache<WordLensPayload>({
+        cacheKey: buildWordLensCacheKey({ kind: "full", ...coordinates, model, promptVersion })
+      });
+      if (cached?.rows.some((row) => row.glossSource === "ai_aligned")) return cached;
+    }
+    return null;
+  }
+  const cached = coordinates ? await readAligned(coordinates) : null;
+  if (cached) return NextResponse.json({ ...await hydrateCachedPayload(cached, input), mode: "ai", cached: true });
+
+  const result = await resolveWordLensContext(input);
+  if (!result.ok) return NextResponse.json({ error: result.error }, { status: result.status });
+  const context = result.data;
+  const canonicalCached = await readAligned({ reference: context.reference, sourceTranslation: context.sourceTranslation as "uhb" | "ugnt", targetTranslation: context.translation });
+  if (canonicalCached) return NextResponse.json({
+    ...canonicalCached, targetSource: context.targetSource, selectedVerse: context.selectedVerse, mode: "ai", cached: true
+  });
+  const payload = buildWordLensLexicalPayload(context, await loadLexicon(context));
+  return NextResponse.json({ ...payload, mode: "lexical", cached: false });
 }
 
 export async function POST(req: Request) {
@@ -190,6 +186,8 @@ export async function POST(req: Request) {
     const input = inputSchema.parse(await readJsonBody(req));
     const session = await getServerSession(authOptions);
     const userId = await resolveActiveUserId(session?.user?.id);
+    if (input.mode === "lexical") return await lexicalResponse(input, userId);
+
     const quotaDecision = await consumeQuota({
       request: req,
       userId,
@@ -243,6 +241,7 @@ export async function POST(req: Request) {
       });
       return NextResponse.json({
         ...hydratedCached,
+        mode: "ai",
         quota: quotaDecision,
         cached: true
       });
@@ -299,6 +298,7 @@ export async function POST(req: Request) {
           ...canonicalCached,
           targetSource: context.targetSource,
           selectedVerse: context.selectedVerse,
+          mode: "ai",
           quota: quotaDecision,
           cached: true
         });
@@ -321,48 +321,9 @@ export async function POST(req: Request) {
         })
       : null;
 
-    const strongCodes = Array.from(
-      new Set(
-        context.sourceWords
-          .flatMap((word) => extractStrongCandidates(word.strong))
-          .filter((code) => code.length > 0)
-      )
-    );
-    let lexiconRows: Array<{
-      strong: string;
-      lemma: string;
-      translit: string | null;
-      strongsDef: string | null;
-      kjvDef: string | null;
-    }> = [];
-    if (strongCodes.length > 0) {
-      try {
-        lexiconRows = await prisma.bibleLexicon.findMany({
-          where: { strong: { in: strongCodes } },
-          select: {
-            strong: true,
-            lemma: true,
-            translit: true,
-            strongsDef: true,
-            kjvDef: true
-          }
-        });
-      } catch (error) {
-        logEvent("warn", "word_lens.lexicon_lookup_failed", {
-          ...requestMeta,
-          reference: context.reference,
-          error
-        });
-      }
-    }
-    const lexiconByStrong = new Map(lexiconRows.map((row) => [row.strong, row]));
-    const wordsWithHints = context.sourceWords.map((word) => {
-      const strong = extractStrongCandidates(word.strong)[0];
-      const lexicon = strong ? lexiconByStrong.get(strong) : undefined;
-      return {
-        ...word,
-        lexiconHint: compactGloss(lexicon?.kjvDef) || compactGloss(lexicon?.strongsDef)
-      };
+    const lexicalPayload = buildWordLensLexicalPayload(context, await loadLexicon(context));
+    const wordsWithHints = context.sourceWords.map((word, index) => {
+      return { ...word, lexiconHint: lexicalPayload.rows[index].aiTranslation };
     });
 
     logEvent("info", "word_lens.ai_input", {
@@ -404,61 +365,14 @@ export async function POST(req: Request) {
     const mapByPosition = new Map(reconciledRows.map((row) => [row.position, row]));
     const notesByPosition = new Map(noteRows.map((row) => [row.position, row]));
 
-    const rows = context.sourceWords.map((word) => {
-      const mapRow = mapByPosition.get(word.position);
-      const noteRow = notesByPosition.get(word.position);
-      const primaryStrong = extractStrongCandidates(word.strong)[0] ?? null;
-      const lexicon = primaryStrong ? lexiconByStrong.get(primaryStrong) : null;
-      const morph = parseMorphFields({
-        sourceTranslation: context.sourceTranslation,
-        morph: word.morph
-      });
-
-      return {
-        position: word.position,
-        original: word.text,
-        aiTranslation: mapRow?.aiTranslation ?? "",
-        glossSource: mapRow?.glossSource ?? "unmapped",
-        transliteration: transliterateToken({
-          sourceTranslation: context.sourceTranslation,
-          tokenText: word.text,
-          lemma: word.lemma,
-          lexiconTranslit: lexicon?.translit
-        }),
-        note: noteRow?.note ?? "",
-        lemma: word.lemma,
-        strong: word.strong,
-        strongNormalized: primaryStrong,
-        strongsDef: lexicon?.strongsDef ?? "",
-        kjvDef: lexicon?.kjvDef ?? "",
-        morph: word.morph,
-        partOfSpeech: morph.partOfSpeech,
-        type: morph.type,
-        gender: morph.gender,
-        number: morph.number,
-        state: morph.state,
-        long: morph.long
-      };
-    });
-
+    const rows = lexicalPayload.rows.map((row) => ({
+      ...row,
+      aiTranslation: mapByPosition.get(row.position)?.aiTranslation ?? row.aiTranslation,
+      glossSource: mapByPosition.get(row.position)?.glossSource ?? row.glossSource,
+      note: notesByPosition.get(row.position)?.note ?? ""
+    }));
     const alignmentSummary = computeAlignmentSummary(rows, context.selectedVerse.text);
-    const payload: WordLensPayload = {
-      reference: context.reference,
-      chapterReference: context.chapterReference,
-      translation: context.translation,
-      translationName: context.translationName,
-      targetSource: context.targetSource,
-      selectedVerse: context.selectedVerse,
-      sourceTranslation: context.sourceTranslation,
-      sourceTranslationName: context.sourceTranslationName,
-      originalSource: context.originalSource,
-      sourceText: context.sourceText,
-      rows,
-      alignmentSummary,
-      notice: context.notice,
-      previousReference: context.previousReference,
-      nextReference: context.nextReference
-    };
+    const payload: WordLensPayload = { ...lexicalPayload, rows, alignmentSummary };
 
     await writeWordLensCache({
       cacheKey,
@@ -539,6 +453,7 @@ export async function POST(req: Request) {
 
     return NextResponse.json({
       ...payload,
+      mode: "ai",
       quota: quotaDecision,
       cached: false
     });
