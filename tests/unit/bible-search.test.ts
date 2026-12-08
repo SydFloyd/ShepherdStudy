@@ -9,6 +9,7 @@ vi.mock("@/lib/prisma", () => ({ prisma: { $queryRaw: mocks.raw, bibleWord: { fi
 vi.mock("@/lib/bible-provider", () => ({ resolvePassageFromBible: mocks.resolve }));
 
 import { bibleSearchInputSchema, parseBibleSearchQuery, searchBible, splitHighlightSegments } from "@/lib/bible-search";
+import { BIBLE_SECTIONS } from "@/lib/bible-search-query";
 
 beforeEach(() => { Object.values(mocks).forEach((mock) => mock.mockReset()); });
 
@@ -20,15 +21,52 @@ describe("Bible search query parsing", () => {
     expect(parseBibleSearchQuery(query)).toMatchObject({ mode: "strong", strong });
   });
   it("keeps exact phrases together and combines them with AND keywords", () => {
-    expect(parseBibleSearchQuery('“good shepherd” life')).toEqual({ mode: "text", terms: ["good shepherd", "life"] });
-    expect(parseBibleSearchQuery("Love faith LOVE")).toEqual({ mode: "text", terms: ["love", "faith"] });
-    expect(parseBibleSearchQuery('"fear not" "with you"')).toEqual({ mode: "text", terms: ["fear not", "with you"] });
+    expect(parseBibleSearchQuery('“good shepherd” life')).toEqual({
+      mode: "text", terms: ["good shepherd", "life"], includeGroups: [["good shepherd"], ["life"]], excludeTerms: []
+    });
+    expect(parseBibleSearchQuery("Love faith LOVE")).toMatchObject({ mode: "text", terms: ["love", "faith"] });
+    expect(parseBibleSearchQuery('"fear not" "with you"')).toMatchObject({ mode: "text", terms: ["fear not", "with you"] });
+  });
+  it.each([
+    ["love OR charity", [["love", "charity"]]],
+    ['"good shepherd" OR "chief shepherd"', [["good shepherd", "chief shepherd"]]],
+    ["shepherd love OR mercy OR kindness flock", [["shepherd"], ["love", "mercy", "kindness"], ["flock"]]],
+    ["love OR 7", [["love", "7"]]],
+    ['love or "OR"', [["love"], ["or"], ["or"]]]
+  ])("groups Boolean alternatives in %s", (query, includeGroups) => {
+    expect(parseBibleSearchQuery(query)).toMatchObject({ mode: "text", includeGroups, terms: [...new Set(includeGroups.flat())] });
+  });
+  it("parses excluded words and phrases without adding them to highlighted terms", () => {
+    expect(parseBibleSearchQuery('shepherd -hireling -"false prophet"')).toEqual({
+      mode: "text", includeGroups: [["shepherd"]], excludeTerms: ["hireling", "false prophet"], terms: ["shepherd"]
+    });
+    expect(parseBibleSearchQuery('-"false prophet"')).toEqual({
+      mode: "text", includeGroups: [], excludeTerms: ["false prophet"], terms: []
+    });
+  });
+  it("requires a positive term and bounds the combined term count", () => {
+    expect(() => bibleSearchInputSchema.parse({ q: '-sheep -"false prophet"' })).toThrow(/at least one search term/);
+    expect(bibleSearchInputSchema.safeParse({ q: 'one OR two three four five -six -seven -"eight nine"' }).success).toBe(true);
+    expect(() => bibleSearchInputSchema.parse({ q: 'one OR two three four five -six -seven -"eight nine" -ten' })).toThrow(/at most 8/);
+  });
+  it("defines the seven canonical sections across the 66 books", () => {
+    expect(BIBLE_SECTIONS).toEqual({
+      law: { label: "Law", minBookOrder: 1, maxBookOrder: 5 },
+      history: { label: "History", minBookOrder: 6, maxBookOrder: 17 },
+      poetry: { label: "Poetry & Wisdom", minBookOrder: 18, maxBookOrder: 22 },
+      prophets: { label: "Prophets", minBookOrder: 23, maxBookOrder: 39 },
+      gospels: { label: "Gospels & Acts", minBookOrder: 40, maxBookOrder: 44 },
+      epistles: { label: "Epistles", minBookOrder: 45, maxBookOrder: 65 },
+      revelation: { label: "Revelation", minBookOrder: 66, maxBookOrder: 66 }
+    });
   });
   it("does not mistake a keyword containing a Strong's code for a code lookup", () => {
     expect(parseBibleSearchQuery("G26 love").mode).toBe("text");
   });
   it("validates defaults, bounds, term count, and control characters", () => {
-    expect(bibleSearchInputSchema.parse({ q: "  love\u0000faith  " })).toEqual({ q: "love faith", translation: "web", testament: "all", page: 1, pageSize: 25 });
+    expect(bibleSearchInputSchema.parse({ q: "  love\u0000faith  " })).toEqual({
+      q: "love faith", translation: "web", testament: "all", match: "substring", section: "all", page: 1, pageSize: 25
+    });
     for (const input of [{ q: "" }, { q: "x".repeat(161) }, { q: "one two three four five six seven eight nine" },
       { q: '""' }, { q: "love", page: 0 }, { q: "love", pageSize: 51 }, { q: "love", testament: "other" }]) {
       expect(bibleSearchInputSchema.safeParse(input).success).toBe(false);
@@ -46,6 +84,14 @@ describe("safe highlight segments", () => {
     const segments = splitHighlightSegments(text, ["good shepherd", "good"]);
     expect(segments.filter((segment) => segment.highlight).map((segment) => segment.text)).toEqual(["GOOD shepherd", "good"]);
     expect(segments.map((segment) => segment.text).join("")).toBe(text);
+  });
+  it("highlights whole words with Unicode letter and number boundaries", () => {
+    const text = "Son, son. prison season person éson son2 (son)";
+    const segments = splitHighlightSegments(text, ["son"], { wholeWord: true });
+    expect(segments.filter((segment) => segment.highlight).map((segment) => segment.text)).toEqual(["Son", "son", "son"]);
+    expect(segments.map((segment) => segment.text).join("")).toBe(text);
+    expect(splitHighlightSegments("the good shepherds and the GOOD shepherd", ["good shepherd"], { wholeWord: true })
+      .filter((segment) => segment.highlight).map((segment) => segment.text)).toEqual(["GOOD shepherd"]);
   });
   it("escapes regular expression characters and returns HTML-looking content as plain text", () => {
     const text = '<img src=x onerror=alert(1)> a+b [word]';
@@ -175,6 +221,15 @@ describe("search SQL against an in-memory verse corpus", () => {
     expect(await searchBible(bibleSearchInputSchema.parse({ q: '"good shepherd"', translation: "all" }))).toMatchObject({ total: 2, summary: { ot: 0, nt: 2 } });
     expect(await searchBible(bibleSearchInputSchema.parse({ q: "good shepherd", translation: "all" }))).toMatchObject({ total: 4, summary: { ot: 1, nt: 3 } });
     expect(await searchBible(bibleSearchInputSchema.parse({ q: "shepherd missingword" }))).toMatchObject({ total: 0, hits: [] });
+  });
+  it("executes AND groups, OR alternatives, and exclusions before filtering and paging", async () => {
+    const q = 'shepherd good OR LORD -own -"good news"';
+    const all = await searchBible(bibleSearchInputSchema.parse({ q }));
+    expect(all).toMatchObject({ total: 2, hits: [{ reference: "Psalms 23:1" }, { reference: "John 10:11" }] });
+    const filtered = await searchBible(bibleSearchInputSchema.parse({ q, section: "gospels", testament: "nt", book: "Jn", pageSize: 1 }));
+    expect(filtered).toMatchObject({ total: 1, hits: [{ reference: "John 10:11" }], summary: { ot: 1, nt: 1 } });
+    expect(await searchBible(bibleSearchInputSchema.parse({ q, section: "prophets", book: "Jn" })))
+      .toMatchObject({ total: 0, hits: [], summary: { ot: 1, nt: 1 } });
   });
   it("paginates distinct locations while keeping all matched editions on the same page", async () => {
     const first = await searchBible(bibleSearchInputSchema.parse({ q: '"good shepherd"', translation: "all", book: "Jn", testament: "nt", pageSize: 1 }));

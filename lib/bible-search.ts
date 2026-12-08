@@ -4,7 +4,7 @@ import { getBookOrderByName, getLocalBibleVersion, toBibleSourceInfo } from "@/l
 import type { BibleSourceInfo } from "@/lib/bible";
 import { resolveBibleBookCandidates } from "@/lib/bible";
 import { resolvePassageFromBible } from "@/lib/bible-provider";
-import { LOCAL_SEARCH_TRANSLATIONS, parseBibleSearchQuery } from "@/lib/bible-search-query";
+import { BIBLE_SECTIONS, LOCAL_SEARCH_TRANSLATIONS, parseBibleSearchQuery } from "@/lib/bible-search-query";
 import type { BibleSearchInput } from "@/lib/bible-search-query";
 import { prisma } from "@/lib/prisma";
 import { buildPassagePath } from "@/lib/scripture";
@@ -25,7 +25,8 @@ export type SearchVerseHit = VerseRow & {
 };
 export type BookSearchCount = { book: string; bookOrder: number; count: number };
 export type BibleSearchResponse =
-  | { mode: "text"; query: string; terms: string[]; total: number; page: number; pageSize: number; hits: SearchVerseHit[];
+  | { mode: "text"; query: string; terms: string[]; match: BibleSearchInput["match"]; section: BibleSearchInput["section"];
+      total: number; page: number; pageSize: number; hits: SearchVerseHit[];
       summary: { ot: number; nt: number; books: BookSearchCount[] }; notice?: string }
   | { mode: "reference"; directReference: {
       reference: string; translation: string; translationName: string; source: BibleSourceInfo;
@@ -57,6 +58,20 @@ function verseHit(row: VerseRow, matchedTranslations = [row.translation]): Searc
 
 function isLocalSearchTranslation(translation: string): translation is (typeof LOCAL_SEARCH_TRANSLATIONS)[number] {
   return (LOCAL_SEARCH_TRANSLATIONS as readonly string[]).includes(translation);
+}
+
+function escapePostgresRegex(term: string) {
+  return term.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+function textMatch(term: string, match: BibleSearchInput["match"], excluded = false) {
+  if (match === "word") {
+    const pattern = `\\y${escapePostgresRegex(term)}\\y`;
+    const condition = Prisma.sql`"text" ~* ${pattern}`;
+    return excluded ? Prisma.sql`NOT (${condition})` : condition;
+  }
+  const position = Prisma.sql`strpos(lower("text"), lower(${term}))`;
+  return excluded ? Prisma.sql`${position} = 0` : Prisma.sql`${position} > 0`;
 }
 
 const LOCAL_SEARCH_FALLBACK_NOTICE =
@@ -110,8 +125,12 @@ export async function searchBible(input: BibleSearchInput): Promise<BibleSearchR
   const translations: string[] = input.translation === "all"
     ? [...LOCAL_SEARCH_TRANSLATIONS]
     : [isLocalSearchTranslation(input.translation) ? input.translation : "web"];
-  // strpos treats %, _, backslashes, and SQL-looking input literally. All values are bound parameters.
-  const base = Prisma.sql`"translation" IN (${Prisma.join(translations)}) AND ${Prisma.join(query.terms.map((term) => Prisma.sql`strpos(lower("text"), lower(${term})) > 0`), " AND ")}`;
+  const include = query.includeGroups.map((group) => {
+    const alternatives = group.map((term) => textMatch(term, input.match));
+    return Prisma.sql`(${Prisma.join(alternatives, " OR ")})`;
+  });
+  const exclude = query.excludeTerms.map((term) => textMatch(term, input.match, true));
+  const base = Prisma.join([Prisma.sql`"translation" IN (${Prisma.join(translations)})`, ...include, ...exclude], " AND ");
   // Count distinct canonical locations, not translation rows. Facets intentionally retain all
   // books/testaments so a reader can move between filters without losing the other counts.
   const books = await prisma.$queryRaw<BookSearchCount[]>(Prisma.sql`
@@ -120,13 +139,16 @@ export async function searchBible(input: BibleSearchInput): Promise<BibleSearchR
       FROM "BibleVerse" WHERE ${base} GROUP BY "bookOrder", "chapter", "verse") AS locations
     GROUP BY "bookOrder" ORDER BY "count" DESC, "bookOrder" ASC`);
   const bookOrders = input.book ? resolveBibleBookCandidates(input.book).map(getBookOrderByName).filter((order): order is number => order !== null) : null;
+  const section = input.section === "all" ? null : BIBLE_SECTIONS[input.section];
   const matchesFilters = (book: BookSearchCount) =>
     (input.testament === "all" || (input.testament === "ot" ? book.bookOrder <= 39 : book.bookOrder >= 40)) &&
+    (!section || (book.bookOrder >= section.minBookOrder && book.bookOrder <= section.maxBookOrder)) &&
     (!bookOrders || bookOrders.includes(book.bookOrder));
   const total = books.filter(matchesFilters).reduce((sum, book) => sum + book.count, 0);
   const filters = [base];
   if (input.testament === "ot") filters.push(Prisma.sql`"bookOrder" <= 39`);
   if (input.testament === "nt") filters.push(Prisma.sql`"bookOrder" >= 40`);
+  if (section) filters.push(Prisma.sql`"bookOrder" BETWEEN ${section.minBookOrder} AND ${section.maxBookOrder}`);
   if (bookOrders) filters.push(bookOrders.length ? Prisma.sql`"bookOrder" IN (${Prisma.join(bookOrders)})` : Prisma.sql`FALSE`);
   const rows = total ? await prisma.$queryRaw<VerseRow[]>(Prisma.sql`
     WITH matched AS (SELECT "book", "bookOrder", "chapter", "verse", "translation", "text"
@@ -141,7 +163,8 @@ export async function searchBible(input: BibleSearchInput): Promise<BibleSearchR
     const key = `${row.bookOrder}:${row.chapter}:${row.verse}`;
     grouped.set(key, [...(grouped.get(key) ?? []), row]);
   }
-  return { mode: "text", query: input.q, terms: query.terms, total, page: input.page, pageSize: input.pageSize,
+  return { mode: "text", query: input.q, terms: query.terms, match: input.match, section: input.section,
+    total, page: input.page, pageSize: input.pageSize,
     hits: Array.from(grouped.values(), (matches) => {
       matches.sort((a, b) => translations.indexOf(a.translation) - translations.indexOf(b.translation));
       return verseHit(matches[0], matches.map((row) => row.translation));

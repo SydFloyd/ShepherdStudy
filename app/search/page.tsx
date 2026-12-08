@@ -7,7 +7,9 @@ import { Suspense, useEffect, useState } from "react";
 
 import { ScriptureAttribution } from "@/components/scripture-attribution";
 import type { BibleSearchResponse, SearchVerseHit } from "@/lib/bible-search";
-import { BOOK_GROUP, splitHighlightSegments } from "@/lib/bible-search-query";
+import { BIBLE_SECTIONS, BOOK_GROUP, splitHighlightSegments } from "@/lib/bible-search-query";
+
+const sections = Object.entries(BIBLE_SECTIONS);
 
 function VerseActions({ hit }: { hit: Pick<SearchVerseHit, "chapterPath" | "compareHref" | "wordLensHref" | "studyHref"> }) {
   return <div className="scriptureActions">
@@ -18,7 +20,7 @@ function VerseActions({ hit }: { hit: Pick<SearchVerseHit, "chapterPath" | "comp
   </div>;
 }
 
-function VerseResult({ hit, terms }: { hit: SearchVerseHit; terms: string[] }) {
+function VerseResult({ hit, terms, wholeWord }: { hit: SearchVerseHit; terms: string[]; wholeWord?: boolean }) {
   return <article className="card searchVerseResult">
     <div className="searchResultHeading">
       <h3><Link href={hit.chapterPath as Route}>{hit.reference}</Link></h3>
@@ -27,7 +29,7 @@ function VerseResult({ hit, terms }: { hit: SearchVerseHit; terms: string[] }) {
       </div>
     </div>
     <p className="scriptureText searchVerseText" lang={hit.source.languageIso} dir={hit.source.direction}>
-      {splitHighlightSegments(hit.text, terms).map((segment, index) => segment.highlight
+      {splitHighlightSegments(hit.text, terms, { wholeWord }).map((segment, index) => segment.highlight
         ? <mark key={index}>{segment.text}</mark> : <span key={index}>{segment.text}</span>)}
     </p>
     <VerseActions hit={hit} />
@@ -43,7 +45,10 @@ function SearchContent() {
   const translation = searchParams.get("translation") ?? "web";
   const testament = searchParams.get("testament") ?? "all";
   const book = searchParams.get("book") ?? "";
+  const section = searchParams.get("section") ?? "all";
+  const wholeWord = searchParams.get("match") === "word";
   const [draft, setDraft] = useState(query);
+  const [draftWholeWord, setDraftWholeWord] = useState(wholeWord);
   const [data, setData] = useState<BibleSearchResponse | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
@@ -61,6 +66,10 @@ function SearchContent() {
   useEffect(() => {
     setDraft(query);
   }, [query]);
+
+  useEffect(() => {
+    setDraftWholeWord(wholeWord);
+  }, [wholeWord]);
 
   useEffect(() => {
     setData(null);
@@ -87,6 +96,13 @@ function SearchContent() {
 
   const direct = data?.mode === "reference" ? data.directReference : null;
   const strong = data?.mode === "strong" ? data.strongMatch : null;
+  const activeSection = sections.find(([id]) => id === section)?.[1];
+  const activeFilters = [
+    testament === "all" ? "" : testament === "ot" || testament === "nt" ? BOOK_GROUP[testament] : testament,
+    section === "all" ? "" : activeSection?.label ?? section,
+    book,
+    wholeWord ? "Whole words only" : ""
+  ].filter(Boolean);
 
   return <section className="grid searchPage">
     <article className="card">
@@ -108,7 +124,7 @@ function SearchContent() {
             onChange={(event) => setDraft(event.target.value)} placeholder={'"good shepherd", John 3:16, G26'} />
           <button type="submit" disabled={loading || !draft.trim()}>Search</button>
         </div>
-        <p className="muted searchHint">Use quotes for an exact phrase. Without quotes, every word must appear in the verse.</p>
+        <p className="muted searchHint">Use quotes for exact phrases, <code>OR</code> for alternatives, and <code>-word</code> to exclude a term. Separate terms must appear in the same verse.</p>
         <div className="searchFilters">
           <label>Translation
             <select value={translation} onChange={(event) => router.push(href({ translation: event.target.value, page: 1 }), { scroll: false })}>
@@ -122,8 +138,21 @@ function SearchContent() {
               <option value="all">All</option><option value="ot">Old Testament</option><option value="nt">New Testament</option>
             </select>
           </label>
+          <label className="searchWholeWord">
+            <input type="checkbox" checked={draftWholeWord}
+              onChange={(event) => {
+                const checked = event.target.checked;
+                setDraftWholeWord(checked);
+                router.push(href({ match: checked ? "word" : "", page: 1 }), { scroll: false });
+              }} />
+            Whole words only
+          </label>
         </div>
       </form>
+      {activeFilters.length ? <div className="searchActiveFilters">
+        <p className="muted"><strong>Active filters</strong> {activeFilters.join(" · ")}</p>
+        <Link href={href({ testament: "", book: "", section: "", match: "", page: 1 })} scroll={false}>Clear filters</Link>
+      </div> : null}
     </article>
 
     <div role="status" aria-live="polite">
@@ -161,16 +190,28 @@ function SearchContent() {
           {(["ot", "nt"] as const).map((group) => <Link key={group} className={testament === group ? "active" : ""}
             href={href({ testament: group, book: "", page: 1 })}>{BOOK_GROUP[group]} ({data.summary[group]})</Link>)}
         </div>
+        <p className="muted searchHint" id="search-section-label">Canonical section</p>
+        <div className="searchChips" role="group" aria-labelledby="search-section-label">
+          <Link className={section === "all" ? "active" : ""} aria-current={section === "all" ? true : undefined}
+            href={href({ section: "", book: "", page: 1 })} scroll={false}>All sections</Link>
+          {sections.map(([id, { label, minBookOrder, maxBookOrder }]) => {
+            const count = data.summary.books.reduce((total, item) =>
+              item.bookOrder >= minBookOrder && item.bookOrder <= maxBookOrder ? total + item.count : total, 0);
+            return count > 0 ? <Link key={id} className={section === id ? "active" : ""} aria-current={section === id ? true : undefined}
+              href={href({ section: section === id ? "" : id, book: "", page: 1 })} scroll={false}>{label} ({count})</Link> : null;
+          })}
+        </div>
         <p className="muted searchHint">Matching books</p>
         <div className="searchChips">
           <Link className={!book ? "active" : ""} href={href({ book: "", page: 1 })}>All books</Link>
-          {data.summary.books.filter((item) => testament === "all" || (testament === "ot" ? item.bookOrder <= 39 : item.bookOrder >= 40))
+          {data.summary.books.filter((item) =>
+            (!activeSection || (item.bookOrder >= activeSection.minBookOrder && item.bookOrder <= activeSection.maxBookOrder)) &&
+            (testament === "all" || (testament === "ot" ? item.bookOrder <= 39 : item.bookOrder >= 40)))
             .map((item) => <Link key={item.bookOrder} className={book === item.book ? "active" : ""}
               href={href({ book: item.book, page: 1 })}>{item.book} ({item.count})</Link>)}
         </div>
       </aside>
-      {book ? <p className="muted">Showing {book}. <Link href={href({ book: "", page: 1 })}>Clear book filter</Link></p> : null}
-      {data.hits.map((hit) => <VerseResult key={`${hit.bookOrder}:${hit.chapter}:${hit.verse}`} hit={hit} terms={data.terms} />)}
+      {data.hits.map((hit) => <VerseResult key={`${hit.bookOrder}:${hit.chapter}:${hit.verse}`} hit={hit} terms={data.terms} wholeWord={data.match === "word"} />)}
       {!data.hits.length ? <p className="card">{data.total ? "No verses on this page. Choose a previous page." : "No verses match these terms and filters. Try a shorter phrase or another local translation."}</p> : null}
       {data.total > 0 ? <nav className="searchPagination" aria-label="Search result pages">
         {data.page > 1 ? <Link href={href({ page: data.page - 1 })}>← Previous</Link> : <span />}

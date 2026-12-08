@@ -14,7 +14,7 @@ import type { LexiconEntry, WordAnalyticsPayload } from "../../lib/word-analytic
 const web = getLocalBibleVersion("web")!;
 const webSource = toBibleSourceInfo(web);
 const nasb: BibleVersion = { ...web, value: "dbs:ENGNASB", provider: "dbs", providerId: "ENGNASB", title: "New American Standard Bible", label: "NASB", copyright: "NASB test edition attribution" };
-const esv: BibleVersion = { ...web, value: "esv", provider: "esv", providerId: "esv", title: "English Standard Version", label: "ESV" };
+const esv: BibleVersion = { ...web, value: "esv", provider: "esv", providerId: "esv", title: "English Standard Version", label: "ESV", copyright: "ESV test edition attribution" };
 const fallbackNotice = "Keyword and Strong’s searches run over local public-domain English editions (showing WEB).";
 
 function links(reference: string) {
@@ -26,7 +26,7 @@ function hit(): SearchVerseHit {
     text: "I am the good shepherd. The good shepherd lays down his life for the sheep.", source: webSource, matchedTranslations: ["web"], ...links("John 10:11") };
 }
 function keywordPayload(translation: string): BibleSearchResponse {
-  return { mode: "text", query: "shepherd", terms: ["shepherd"], total: 1, page: 1, pageSize: 20, hits: [hit()],
+  return { mode: "text", query: "shepherd", terms: ["shepherd"], match: "substring", section: "all", total: 1, page: 1, pageSize: 20, hits: [hit()],
     summary: { ot: 0, nt: 1, books: [{ book: "John", bookOrder: 43, count: 1 }] },
     ...(translation.startsWith("dbs:") || translation === "esv" ? { notice: fallbackNotice } : {}) };
 }
@@ -35,7 +35,17 @@ async function mockSearch(page: Page) {
     const params = new URL(route.request().url()).searchParams;
     const query = params.get("q");
     let payload: BibleSearchResponse;
-    if (query === "G26") {
+    if (query === "son") {
+      const match = params.get("match") === "word" ? "word" : "substring";
+      const section = params.get("section") === "gospels" ? "gospels" : "all";
+      const john = { ...hit(), text: "His Son went to the prison." };
+      const isaiah = { ...hit(), book: "Isaiah", bookOrder: 23, chapter: 9, verse: 6, reference: "Isaiah 9:6",
+        text: "Unto us a son is given.", ...links("Isaiah 9:6") };
+      const book = params.get("book");
+      const hits = [isaiah, john].filter((verse) => (section === "all" || verse.bookOrder >= 40) && (!book || verse.book === book));
+      payload = { mode: "text", query, terms: [query], match, section, total: hits.length, page: 1, pageSize: 25, hits,
+        summary: { ot: 1, nt: 1, books: [{ book: "Isaiah", bookOrder: 23, count: 1 }, { book: "John", bookOrder: 43, count: 1 }] } };
+    } else if (query === "G26") {
       payload = { mode: "strong", strongMatch: { strong: "G26", lemma: "ἀγάπη", transliteration: "agápē", definition: "Love, affection, benevolence.", occurrenceCount: 116, analyticsHref: "/word-analytics?query=G26", samples: [hit()] } };
     } else if (query === "John 3:16" || query === "1 Cor 10:13") {
       const corinthians = query.startsWith("1 Cor");
@@ -52,6 +62,22 @@ async function searchFor(page: Page, query: string) {
 }
 function sourceFor(translation: string): BibleSourceInfo {
   return toBibleSourceInfo(translation === nasb.value ? nasb : translation === "esv" ? esv : getLocalBibleVersion(translation)!);
+}
+
+async function mockCompare(page: Page) {
+  const requests: Array<{ reference: string; translations: string[] }> = [];
+  await page.route("**/api/verse-compare", (route) => {
+    const input = route.request().postDataJSON() as { reference: string; translations: string[] };
+    requests.push(input);
+    const columns = input.translations.map((translation) => {
+      const source = sourceFor(translation);
+      const text = translation === "kjv" ? "For God so loved the world, that he gave his only begotten Son." : "For God so loved the world, that he gave his one and only Son.";
+      return { translation, translationName: source.title, source, verses: [{ verse: 16, paragraph: 1, text }] };
+    });
+    const payload: CompareResponse = { reference: input.reference, previousReference: null, nextReference: null, columns, left: columns[0], right: columns[1] };
+    return route.fulfill({ json: payload });
+  });
+  return requests;
 }
 
 // A catch-all prevents accidental DB/AI traffic when new effects are introduced.
@@ -134,6 +160,36 @@ test("keyword search highlights Scripture and shows attribution and passage acti
   await expect(result.locator(".scriptureAttribution")).toContainText("World English Bible");
 });
 
+test("whole-word search and canonical section facets update the URL and results", async ({ page }) => {
+  await mockSearch(page);
+  await page.goto("/search?q=son&book=John");
+  const john = page.locator(".searchVerseResult").filter({ has: page.getByRole("heading", { name: "John 10:11" }) });
+  await expect(john.locator("mark")).toHaveText(["Son", "son"]);
+
+  const wholeWord = page.getByRole("checkbox", { name: "Whole words only" });
+  await wholeWord.check();
+  await expect(page).toHaveURL(/match=word/);
+  await expect(wholeWord).toBeChecked();
+  await expect(john.locator("mark")).toHaveText(["Son"]);
+  await expect(john.locator(".searchVerseText")).toContainText("prison");
+
+  const gospels = page.getByRole("link", { name: "Gospels & Acts (1)", exact: true });
+  await gospels.click();
+  await expect(page).toHaveURL(/section=gospels/);
+  const params = new URL(page.url()).searchParams;
+  expect(params.get("page")).toBe("1");
+  expect(params.has("book")).toBe(false);
+  await expect(page.locator(".searchVerseResult")).toHaveCount(1);
+  await expect(john).toBeVisible();
+  await expect(page.getByRole("link", { name: "Prophets (1)", exact: true })).toBeVisible();
+  await expect(gospels).toHaveAttribute("aria-current", "true");
+
+  await page.getByRole("link", { name: "Clear filters" }).click();
+  await expect(page).toHaveURL("/search?q=son&page=1");
+  await expect(wholeWord).not.toBeChecked();
+  await expect(page.locator(".searchVerseResult")).toHaveCount(2);
+});
+
 test("remote keyword deep links display the graceful local fallback notice", async ({ page }) => {
   await mockSearch(page);
   await page.goto("/search?q=shepherd&translation=dbs%3AENGNASB");
@@ -170,15 +226,7 @@ for (const [query, reference] of [["1 Cor 10:13", "1 Corinthians 10:13"], ["John
 }
 
 test("comparison switches from two-column Diff to three-translation Parallel and synchronizes the URL", async ({ page }) => {
-  const requests: Array<{ reference: string; translations: string[] }> = [];
-  await page.route("**/api/verse-compare", (route) => {
-    const input = route.request().postDataJSON() as { reference: string; translations: string[] };
-    requests.push(input);
-    const columns = input.translations.map((translation) => ({ translation, translationName: sourceFor(translation).title, source: sourceFor(translation),
-      verses: [{ verse: 16, paragraph: 1, text: translation === "kjv" ? "For God so loved the world, that he gave his only begotten Son." : "For God so loved the world, that he gave his one and only Son." }] }));
-    const payload: CompareResponse = { reference: input.reference, previousReference: null, nextReference: null, columns, left: columns[0], right: columns[1] };
-    return route.fulfill({ json: payload });
-  });
+  const requests = await mockCompare(page);
   await page.goto("/compare?ref=John+3%3A16&translations=web%2Ckjv&view=diff");
   await expect(page.locator(".comparePanel")).toHaveCount(2);
   await expect(page.getByRole("button", { name: "Diff", exact: true })).toHaveAttribute("aria-pressed", "true");
@@ -327,6 +375,40 @@ test("grounded Study exposes related neighborhoods that open the real explorer",
 
 test.describe("mobile navigation and layout", () => {
   test.use({ viewport: { width: 390, height: 844 } });
+  test("copies the five-way English comparison with attributions on mobile", async ({ page, context }) => {
+    const requests = await mockCompare(page);
+    await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+    await page.goto("/compare?ref=John+3%3A16&translations=web%2Ckjv");
+    await expect(page.locator(".comparePanel")).toHaveCount(2);
+    await page.getByRole("button", { name: "NASB · ESV · WEB · KJV · ASV", exact: true }).click();
+
+    await expect(page.locator(".parallelTranslationRow")).toHaveCount(5);
+    const translations = [nasb.value, "esv", "web", "kjv", "asv"];
+    expect(requests.at(-1)).toEqual({ reference: "John 3:16", translations });
+    const layout = await page.evaluate(() => ({ document: document.documentElement.scrollWidth, viewport: document.documentElement.clientWidth }));
+    expect(layout.document).toBeLessThanOrEqual(layout.viewport);
+
+    const copy = page.getByRole("button", { name: "Copy comparison" });
+    await copy.click();
+    await expect(page.getByRole("status").filter({ hasText: "Comparison copied with attributions." })).toBeVisible();
+    const text = await page.evaluate(() => navigator.clipboard.readText());
+    expect(text).toMatch(/^John 3:16\n\n/);
+    for (const translation of translations) {
+      const source = sourceFor(translation);
+      expect(text).toContain(`${source.title}\n16 `);
+      expect(text).toContain(source.copyright);
+    }
+
+    await page.getByRole("button", { name: "Public domain (WEB · KJV · ASV)", exact: true }).click();
+    await expect(page.locator(".parallelTranslationRow")).toHaveCount(3);
+    expect(requests.at(-1)).toEqual({ reference: "John 3:16", translations: ["web", "kjv", "asv"] });
+    await page.evaluate(() => {
+      Object.defineProperty(navigator.clipboard, "writeText", { value: () => Promise.reject(new Error("Clipboard unavailable")) });
+    });
+    await copy.click();
+    await expect(page.getByRole("status").filter({ hasText: "Couldn’t access the clipboard." })).toBeVisible();
+  });
+
   test("menu toggles, Escape closes it, navigation closes it, and key pages fit the viewport", async ({ page }) => {
     await mockSearch(page);
     await page.goto("/");

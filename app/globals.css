@@ -1972,6 +1972,19 @@ button:disabled {
   text-align: right;
 }
 
+.compareCopyControls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  margin-bottom: 12px;
+  font-size: 0.9rem;
+}
+
+.compareCopyControls span:empty {
+  position: absolute;
+}
+
 .searchForm,
 .searchFilters label {
   display: grid;
@@ -1995,9 +2008,50 @@ button:disabled {
 
 .searchFilters {
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 240px));
+  grid-template-columns: repeat(2, minmax(0, 240px)) auto;
+  align-items: end;
   gap: 16px;
   margin-top: 8px;
+}
+
+.searchFilters .searchWholeWord {
+  display: flex;
+  align-items: center;
+  min-height: 42px;
+  width: fit-content;
+  color: var(--ink);
+  cursor: pointer;
+}
+
+.searchWholeWord input {
+  width: 1.1rem;
+  height: 1.1rem;
+  margin: 0;
+  accent-color: var(--accent);
+}
+
+.searchActiveFilters {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 6px 14px;
+  border-top: 1px solid var(--stroke);
+  margin-top: 12px;
+  padding-top: 12px;
+  font-size: 0.9rem;
+}
+
+.searchActiveFilters p {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.searchActiveFilters strong {
+  margin-inline-end: 5px;
+}
+
+.searchActiveFilters a {
+  text-decoration: underline;
 }
 
 .searchHint {
@@ -2171,6 +2225,7 @@ button:disabled {
   font-size: 0.9rem;
   line-height: 1.6;
   font-weight: 700;
+  overflow-wrap: anywhere;
 }
 
 .parallelTranslationRow p {
@@ -2190,7 +2245,7 @@ button:disabled {
 
 .parallelAttributions {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(230px, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(230px, 100%), 1fr));
   gap: 12px 20px;
 }
 
@@ -2219,6 +2274,11 @@ button:disabled {
     width: auto;
     min-width: 0;
     flex: 1;
+  }
+
+  .comparePage .compareNavHeaderRow {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    grid-template-areas: "title title" "prev next";
   }
 
   .searchPagination {
@@ -4124,7 +4184,7 @@ input::placeholder, textarea::placeholder { color: var(--muted); opacity: 1; }
   html, body { background: #fff !important; overflow: visible !important; }
   .nav, .footer, .chapterNavigation, .verseStudyDrawer, .readerSelectionHint,
   .quickJumpBackdrop, .displayMenuPopover, .scriptureActions, .compareToolbar,
-  .compareTranslationControls, .compareNavHeaderRow, .passageVersionSelect,
+  .compareTranslationControls, .compareNavHeaderRow, .compareCopyControls, .passageVersionSelect,
   .wordLensSearchForm, .wordLensViewToggle, .wordAnalyticsPager, .searchPagination,
   .semanticPagination, .mapToolbar, .exploreViewToggle, .studyPreviewActions,
   .memorizeTabs, .memorizeTestControls, form, button { display: none !important; }

@@ -1,3 +1,5 @@
+import type { Prisma } from "@prisma/client";
+
 import { resolvedPassage, searchVerse } from "../helpers/scripture-fixtures";
 
 const mocks = vi.hoisted(() => ({ raw: vi.fn(), resolve: vi.fn(), limit: vi.fn(), count: vi.fn(), words: vi.fn(), lexicon: vi.fn(), verses: vi.fn() }));
@@ -27,17 +29,51 @@ describe("Bible search HTTP route", () => {
     expect(response.status).toBe(200);
     expect(response.headers.get("Cache-Control")).toBe("no-store");
     const payload = await response.json();
-    expect(payload).toMatchObject({ mode: "text", total: 1, page: 1, pageSize: 25, hits: [{ reference: "John 10:11", source: { provider: "local" } }] });
+    expect(payload).toMatchObject({ mode: "text", match: "substring", section: "all", total: 1, page: 1, pageSize: 25,
+      hits: [{ reference: "John 10:11", source: { provider: "local" } }] });
     expect(await (await post(params)).json()).toEqual(payload);
     expect(mocks.resolve).not.toHaveBeenCalled();
     expect(mocks.limit).not.toHaveBeenCalled();
   });
-  it.each([{ q: "" }, { q: "x".repeat(161) }, { q: "one two three four five six seven eight nine" },
-    { q: "love", pageSize: 51 }, { q: "love", page: "NaN" }, { q: "love", testament: "bad" }])("rejects invalid search input %j", async (input) => {
+  it.each([{ q: "" }, { q: "x".repeat(161) }, { q: "one two three four five six seven eight nine" }, { q: "-sheep" },
+    { q: "love", pageSize: 51 }, { q: "love", page: "NaN" }, { q: "love", testament: "bad" },
+    { q: "love", match: "bad" }, { q: "love", section: "bad" }])("rejects invalid search input %j", async (input) => {
     const response = await post(input);
     expect(response.status).toBe(400);
     expect(mocks.raw).not.toHaveBeenCalled();
     expect(mocks.resolve).not.toHaveBeenCalled();
+  });
+  it("binds whole-word regex patterns for AND, OR, and excluded terms on both SQL queries", async () => {
+    const q = 'shepherd son OR "chief s[o]+n" -"false (prophet|teacher)" -hireling';
+    const response = await get({ q, match: "word" });
+    expect(response.status).toBe(200);
+    expect(await response.json()).toMatchObject({ mode: "text", match: "word", section: "all", terms: ["shepherd", "son", "chief s[o]+n"] });
+    const values = ["web", String.raw`\yshepherd\y`, String.raw`\yson\y`, String.raw`\ychief s\[o\]\+n\y`,
+      String.raw`\yfalse \(prophet\|teacher\)\y`, String.raw`\yhireling\y`];
+    const [facets, page] = mocks.raw.mock.calls.map(([statement]) => statement as Prisma.Sql);
+    expect(facets.values).toEqual(values);
+    expect(page.values).toEqual([...values, 25, 0]);
+    for (const statement of [facets, page]) {
+      expect(statement.sql).toContain('("text" ~* ?) AND ("text" ~* ? OR "text" ~* ?) AND NOT ("text" ~* ?) AND NOT ("text" ~* ?)');
+      expect(statement.sql).not.toMatch(/shepherd|chief|prophet|hireling|\\y/);
+    }
+  });
+  it.each([
+    { section: "gospels", range: [40, 44], testament: "nt", book: "John", bookOrder: 43, reference: "John 10:11", count: 2 },
+    { section: "prophets", range: [23, 39], testament: "ot", book: "Isaiah", bookOrder: 23, reference: "Isaiah 10:11", count: 3 }
+  ])("applies $section to totals and pages while retaining the full set of facets", async ({ section, range, testament, book, bookOrder, reference, count }) => {
+    const books = [{ book: "Isaiah", bookOrder: 23, count: 3 }, { book: "John", bookOrder: 43, count: 2 }];
+    mocks.raw.mockResolvedValueOnce(books).mockResolvedValueOnce([{ ...searchVerse, book, bookOrder }]);
+    const response = await post({ q: "love OR charity -hireling", section, testament, book, page: 2, pageSize: 1 });
+    expect(response.status).toBe(200);
+    expect(await response.json()).toMatchObject({ mode: "text", match: "substring", section, total: count,
+      page: 2, hits: [{ reference }], summary: { ot: 3, nt: 2, books } });
+    const [facets, page] = mocks.raw.mock.calls.map(([statement]) => statement as Prisma.Sql);
+    expect(facets.sql).not.toContain('"bookOrder" BETWEEN');
+    expect(page.sql).toContain('"bookOrder" BETWEEN ? AND ?');
+    expect(page.sql).toContain(' AND strpos(lower("text"), lower(?)) = 0');
+    expect(facets.values).toEqual(["web", "love", "charity", "hireling"]);
+    expect(page.values).toEqual([...facets.values, ...range, bookOrder, 1, 1]);
   });
   it("falls back to local WEB instead of 400 when a keyword search arrives with a remote translation", async () => {
     const response = await get({ q: "shepherd", translation: "dbs:ENGNASB" });

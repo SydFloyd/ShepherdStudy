@@ -14,6 +14,7 @@ import {
   getTranslationLabel,
   isOldTestamentBook
 } from "@/lib/bible";
+import { formatComparisonForCopy } from "@/lib/compare-copy";
 import { buildPassagePath, parseScriptureReference } from "@/lib/scripture";
 import type { CompareResponse } from "@/lib/verse-compare-contract";
 import { buildLinkedSideBySideDiff } from "@/lib/text-diff";
@@ -146,6 +147,7 @@ function CompareContent() {
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [data, setData] = useState<CompareResponse | null>(null);
+  const [copyStatus, setCopyStatus] = useState<{ comparison: CompareResponse; message: string } | null>(null);
   const [hoveredVerse, setHoveredVerse] = useState<number | null>(null);
   const [hoveredTokenKey, setHoveredTokenKey] = useState<string | null>(null);
   const [reloadKey, setReloadKey] = useState(0);
@@ -158,6 +160,7 @@ function CompareContent() {
     const editions = Array.from(new Set(parsed.flatMap((item) => item.success ? [item.data] : [])));
     setReferenceInput(reference);
     setData(null);
+    setCopyStatus(null);
     setError(null);
     setHoveredVerse(null);
     setHoveredTokenKey(null);
@@ -202,21 +205,31 @@ function CompareContent() {
     router.push(`/compare?${params}`, { scroll: false });
   }
 
+  async function copyComparison(comparison: CompareResponse) {
+    try {
+      await navigator.clipboard.writeText(formatComparisonForCopy(comparison));
+      setCopyStatus({ comparison, message: "Comparison copied with attributions." });
+    } catch {
+      setCopyStatus({ comparison, message: "Couldn’t access the clipboard. Check your browser’s clipboard permissions and try again." });
+    }
+  }
+
   const activeReference = data?.reference ?? searchParams.get("ref") ?? DEFAULT_REFERENCE;
   const parsedReference = parseScriptureReference(activeReference);
   const original = parsedReference && isOldTestamentBook(parsedReference.book) ? "uhb" : "ugnt";
   const verseNumbers = useMemo(() => Array.from(new Set(data?.columns.flatMap((column) => column.verses.map((verse) => verse.verse)) ?? [])).sort((a, b) => a - b), [data]);
   const computedDiffBySide = useMemo(() => {
+    const result: { left: ComputedVerseDiff[]; right: ComputedVerseDiff[] } = { left: [], right: [] };
+    if (view !== "diff") return result;
     const left = new Map(data?.left.verses.map((verse) => [verse.verse, verse]) ?? []);
     const right = new Map(data?.right.verses.map((verse) => [verse.verse, verse]) ?? []);
-    const result: { left: ComputedVerseDiff[]; right: ComputedVerseDiff[] } = { left: [], right: [] };
     for (const verse of verseNumbers) {
       const diff = buildLinkedSideBySideDiff({ leftText: left.get(verse)?.text ?? "", rightText: right.get(verse)?.text ?? "" });
       result.left.push({ verse, paragraph: left.get(verse)?.paragraph ?? right.get(verse)?.paragraph ?? 1, segments: diff.left });
       result.right.push({ verse, paragraph: right.get(verse)?.paragraph ?? left.get(verse)?.paragraph ?? 1, segments: diff.right });
     }
     return result;
-  }, [data, verseNumbers]);
+  }, [data, verseNumbers, view]);
 
   return <section className="grid comparePage">
     <article className="card">
@@ -235,6 +248,8 @@ function CompareContent() {
       <div className="comparePresets" aria-label="Comparison presets">
         <button type="button" className="linkButton" disabled={isLoading} onClick={() => navigate(activeReference, [DEFAULT_BIBLE_TRANSLATION, "kjv"], "diff")}>NASB + KJV diff</button>
         <button type="button" className="linkButton" disabled={isLoading} onClick={() => navigate(activeReference, [DEFAULT_BIBLE_TRANSLATION, "esv", "kjv", "web"], "parallel")}>NASB · ESV · KJV · WEB</button>
+        <button type="button" className="linkButton" disabled={isLoading} onClick={() => navigate(activeReference, [DEFAULT_BIBLE_TRANSLATION, "esv", "web", "kjv", "asv"], "parallel")}>NASB · ESV · WEB · KJV · ASV</button>
+        <button type="button" className="linkButton" disabled={isLoading} onClick={() => navigate(activeReference, ["web", "kjv", "asv"], "parallel")}>Public domain (WEB · KJV · ASV)</button>
         <button type="button" className="linkButton" disabled={isLoading || translations.length >= 6 || translations.includes(original)} onClick={() => navigate(activeReference, [...translations, original], "parallel")}>+ Original Hebrew/Greek</button>
       </div>
       <div className="compareTranslationControls">
@@ -275,6 +290,11 @@ function CompareContent() {
           <button type="button" className="linkButton" disabled={!data.nextReference || isLoading} onClick={() => data.nextReference && navigate(data.nextReference)}>Next →</button>
           <p className="muted compareNavRef">{data.nextReference}</p>
         </div>
+      </div>
+      <div className="compareCopyControls">
+        <button type="button" disabled={!data.columns.some((column) => !column.unavailableReason && column.verses.length > 0)}
+          onClick={() => void copyComparison(data)}>Copy comparison</button>
+        <span className="muted" role="status">{copyStatus?.comparison === data ? copyStatus.message : ""}</span>
       </div>
       {view === "diff" ? <div className="compareGrid">
         {(["left", "right"] as const).map((side) => <section className="comparePanel" key={side}>
