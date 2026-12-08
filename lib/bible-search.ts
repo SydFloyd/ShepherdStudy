@@ -26,7 +26,7 @@ export type SearchVerseHit = VerseRow & {
 export type BookSearchCount = { book: string; bookOrder: number; count: number };
 export type BibleSearchResponse =
   | { mode: "text"; query: string; terms: string[]; total: number; page: number; pageSize: number; hits: SearchVerseHit[];
-      summary: { ot: number; nt: number; books: BookSearchCount[] } }
+      summary: { ot: number; nt: number; books: BookSearchCount[] }; notice?: string }
   | { mode: "reference"; directReference: {
       reference: string; translation: string; translationName: string; source: BibleSourceInfo;
       verses: Array<{ verse: number; paragraph: number; text: string }>;
@@ -35,7 +35,7 @@ export type BibleSearchResponse =
   | { mode: "strong"; strongMatch: {
       strong: string; lemma: string | null; transliteration: string | null; definition: string | null;
       occurrenceCount: number; analyticsHref: string; samples: SearchVerseHit[];
-    } };
+    }; notice?: string };
 
 export function bibleSearchLinks(reference: string, translation: string) {
   const params = new URLSearchParams({ ref: reference, translation });
@@ -55,6 +55,13 @@ function verseHit(row: VerseRow, matchedTranslations = [row.translation]): Searc
     ...bibleSearchLinks(reference, row.translation), matchedTranslations };
 }
 
+function isLocalSearchTranslation(translation: string): translation is (typeof LOCAL_SEARCH_TRANSLATIONS)[number] {
+  return (LOCAL_SEARCH_TRANSLATIONS as readonly string[]).includes(translation);
+}
+
+const LOCAL_SEARCH_FALLBACK_NOTICE =
+  "Keyword and Strong’s searches run over local public-domain English editions (showing WEB).";
+
 async function searchStrong(strong: string, input: BibleSearchInput): Promise<BibleSearchResponse> {
   const digits = strong.slice(1);
   const prefix = strong[0];
@@ -72,14 +79,17 @@ async function searchStrong(strong: string, input: BibleSearchInput): Promise<Bi
   // Post-filter tokens to avoid counting G260 as G26.
   const occurrences = candidates.filter((word) => extractStrongCandidates(word.strong).includes(strong));
   const sampleLocations = Array.from(new Map(occurrences.map((word) => [`${word.bookOrder}:${word.chapter}:${word.verse}`, word])).values()).slice(0, 5);
+  const fallbackUsed = input.translation !== "all" && !isLocalSearchTranslation(input.translation);
+  const sampleTranslation = isLocalSearchTranslation(input.translation) ? input.translation : "web";
   const samples = sampleLocations.length ? await prisma.bibleVerse.findMany({
-    where: { translation: input.translation === "all" ? "web" : input.translation,
+    where: { translation: sampleTranslation,
       OR: sampleLocations.map(({ bookOrder, chapter, verse }) => ({ bookOrder, chapter, verse })) },
     orderBy: [{ bookOrder: "asc" }, { chapter: "asc" }, { verse: "asc" }]
   }) : [];
   return { mode: "strong", strongMatch: { strong, lemma: lexicon?.lemma ?? null, transliteration: lexicon?.translit ?? null,
     definition: lexicon?.strongsDef ?? null, occurrenceCount: occurrences.length,
-    analyticsHref: `/word-analytics?${new URLSearchParams({ query: strong })}`, samples: samples.map((row) => verseHit(row)) } };
+    analyticsHref: `/word-analytics?${new URLSearchParams({ query: strong })}`, samples: samples.map((row) => verseHit(row)) },
+    ...(fallbackUsed ? { notice: LOCAL_SEARCH_FALLBACK_NOTICE } : {}) };
 }
 
 /** Text queries touch only public-domain local editions. No AI or remote full-text lookup. */
@@ -96,7 +106,10 @@ export async function searchBible(input: BibleSearchInput): Promise<BibleSearchR
   }
   if (query.mode === "strong") return searchStrong(query.strong, input);
 
-  const translations = input.translation === "all" ? [...LOCAL_SEARCH_TRANSLATIONS] : [input.translation];
+  const fallbackUsed = input.translation !== "all" && !isLocalSearchTranslation(input.translation);
+  const translations: string[] = input.translation === "all"
+    ? [...LOCAL_SEARCH_TRANSLATIONS]
+    : [isLocalSearchTranslation(input.translation) ? input.translation : "web"];
   // strpos treats %, _, backslashes, and SQL-looking input literally. All values are bound parameters.
   const base = Prisma.sql`"translation" IN (${Prisma.join(translations)}) AND ${Prisma.join(query.terms.map((term) => Prisma.sql`strpos(lower("text"), lower(${term})) > 0`), " AND ")}`;
   // Count distinct canonical locations, not translation rows. Facets intentionally retain all
@@ -134,5 +147,6 @@ export async function searchBible(input: BibleSearchInput): Promise<BibleSearchR
       return verseHit(matches[0], matches.map((row) => row.translation));
     }),
     summary: { ot: books.filter((book) => book.bookOrder <= 39).reduce((sum, book) => sum + book.count, 0),
-      nt: books.filter((book) => book.bookOrder >= 40).reduce((sum, book) => sum + book.count, 0), books } };
+      nt: books.filter((book) => book.bookOrder >= 40).reduce((sum, book) => sum + book.count, 0), books },
+    ...(fallbackUsed ? { notice: LOCAL_SEARCH_FALLBACK_NOTICE } : {}) };
 }

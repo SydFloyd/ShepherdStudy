@@ -34,10 +34,6 @@ export const bibleSearchInputSchema = z.object({
   if (query.mode === "text" && (query.terms.length < 1 || query.terms.length > 8)) {
     context.addIssue({ code: z.ZodIssueCode.custom, path: ["q"], message: "Use between 1 and 8 search terms or quoted phrases." });
   }
-  if (query.mode !== "reference" && input.translation !== "all" &&
-    !(LOCAL_SEARCH_TRANSLATIONS as readonly string[]).includes(input.translation)) {
-    context.addIssue({ code: z.ZodIssueCode.custom, path: ["translation"], message: "Keyword and Strong’s searches use WEB, KJV, ASV, or all local English editions." });
-  }
 });
 
 export type BibleSearchInput = z.infer<typeof bibleSearchInputSchema>;

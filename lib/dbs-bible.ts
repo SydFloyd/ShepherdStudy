@@ -503,7 +503,7 @@ async function fetchAndNormalizeDbsChapter(
 
 const getCachedDbsChapter = unstable_cache(
   fetchAndNormalizeDbsChapter,
-  ["dbs-bible-chapter-v3"],
+  ["dbs-bible-chapter-v4"],
   { revalidate: DBS_CHAPTER_REVALIDATE_SECONDS, tags: ["dbs-bible-chapters"] },
 );
 
@@ -650,7 +650,12 @@ function normalizeDbsChapterPayload(
           "invalid_response",
         );
       }
-      const match = key.match(/(\d+)\.(\d+)(?:[a-z])?$/i);
+      // DBS prefixes numbered books with Letter+1|2|3 (e.g. C110.13 for 1 Cor 10:13,
+      // S11.1 for 1 Sam 1:1, J31.1 for 3 John 1:1) and unnumbered books with letters
+      // (e.g. JN3.16). Consume the book prefix before parsing chapter.verse.
+      const match =
+        key.match(/^(?:[A-Za-z][1-3]|[A-Za-z0-9_-]+[._:-]|[A-Za-z]+)(\d+)\.(\d+)(?:[a-z])?$/i) ??
+        key.match(/^(\d+)\.(\d+)(?:[a-z])?$/i);
       if (!match || Number(match[1]) !== chapter) {
         continue;
       }

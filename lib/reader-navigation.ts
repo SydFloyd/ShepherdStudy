@@ -1,4 +1,5 @@
 import { getBibleBook } from "@/lib/bible-books";
+import { LOCAL_SEARCH_TRANSLATIONS } from "@/lib/bible-search-query";
 import { buildPassagePath, parseScriptureReference } from "@/lib/scripture";
 
 export function getScriptureEntryPath(
@@ -22,5 +23,9 @@ export function getScriptureEntryPath(
   if (allowStudy && (askStudy || /\?$|^(?:how|why|what|who|when|where|can|does|is|help|explain)\b/i.test(query))) {
     return `/study?${new URLSearchParams({ prompt: query, translation })}`;
   }
-  return `/search?${new URLSearchParams({ q: query, translation })}`;
+  const searchTranslation =
+    translation === "all" || (LOCAL_SEARCH_TRANSLATIONS as readonly string[]).includes(translation)
+      ? translation
+      : "web";
+  return `/search?${new URLSearchParams({ q: query, translation: searchTranslation })}`;
 }

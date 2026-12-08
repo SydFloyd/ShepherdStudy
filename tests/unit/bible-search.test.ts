@@ -27,13 +27,14 @@ describe("Bible search query parsing", () => {
   it("does not mistake a keyword containing a Strong's code for a code lookup", () => {
     expect(parseBibleSearchQuery("G26 love").mode).toBe("text");
   });
-  it("validates defaults, bounds, term count, control characters, and local search scope", () => {
+  it("validates defaults, bounds, term count, and control characters", () => {
     expect(bibleSearchInputSchema.parse({ q: "  love\u0000faith  " })).toEqual({ q: "love faith", translation: "web", testament: "all", page: 1, pageSize: 25 });
     for (const input of [{ q: "" }, { q: "x".repeat(161) }, { q: "one two three four five six seven eight nine" },
-      { q: '""' }, { q: "love", page: 0 }, { q: "love", pageSize: 51 }, { q: "love", testament: "other" },
-      { q: "love", translation: "esv" }, { q: "love", translation: "dbs:ENGNASB" }]) {
+      { q: '""' }, { q: "love", page: 0 }, { q: "love", pageSize: 51 }, { q: "love", testament: "other" }]) {
       expect(bibleSearchInputSchema.safeParse(input).success).toBe(false);
     }
+    expect(bibleSearchInputSchema.safeParse({ q: "love", translation: "esv" }).success).toBe(true);
+    expect(bibleSearchInputSchema.safeParse({ q: "love", translation: "dbs:ENGNASB" }).success).toBe(true);
     expect(bibleSearchInputSchema.safeParse({ q: "John 3:16", translation: "esv" }).success).toBe(true);
     expect(bibleSearchInputSchema.safeParse({ q: "John 3:16", translation: "dbs:ENGNASB" }).success).toBe(true);
   });
@@ -122,6 +123,19 @@ describe("Bible search data and pagination", () => {
     } });
     expect(mocks.verses.mock.calls[0][0].where.OR).toHaveLength(1);
     expect(mocks.words.mock.calls[0][0].where.translation).toBe("ugnt");
+  });
+  it("falls back to local WEB with a notice when keyword search receives a remote translation", async () => {
+    textResults();
+    const result = await searchBible(bibleSearchInputSchema.parse({ q: "shepherd", translation: "dbs:ENGNASB" }));
+    expect(result).toMatchObject({
+      mode: "text",
+      total: 11,
+      notice: expect.stringContaining("showing WEB"),
+      hits: [{ translation: "web" }]
+    });
+    const statement = mocks.raw.mock.calls[0][0] as Prisma.Sql;
+    expect(statement.values[0]).toBe("web");
+    expect(mocks.resolve).not.toHaveBeenCalled();
   });
   it("returns a useful empty Strong's result without inventing a definition", async () => {
     mocks.lexicon.mockResolvedValue(null);

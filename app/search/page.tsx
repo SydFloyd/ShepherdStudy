@@ -92,9 +92,13 @@ function SearchContent() {
     <article className="card">
       <h1>Search Scripture</h1>
       <p className="muted">Find a passage, follow a word, or read a phrase in its context. Search and comparison use Scripture data without AI.</p>
+      <p><Link href="/word-analytics">Lexicon &amp; Concordance</Link> · Explore Hebrew and Greek roots by English meaning or transliteration.</p>
       <form className="searchForm" onSubmit={(event) => {
         event.preventDefault();
-        const target = href({ q: draft.trim(), page: 1, book: "" });
+        const nextQuery = draft.trim();
+        const nextTranslation =
+          ["web", "kjv", "asv", "all"].includes(translation) ? translation : "web";
+        const target = href({ q: nextQuery, translation: nextTranslation, page: 1, book: "" });
         if (target === `/search?${paramsString}`) setReloadKey((current) => current + 1);
         else router.push(target, { scroll: false });
       }}>
@@ -124,6 +128,7 @@ function SearchContent() {
 
     <div role="status" aria-live="polite">
       {loading ? <p className="muted">Searching Scripture…</p> : null}
+      {data && "notice" in data && data.notice ? <p className="muted">{data.notice}</p> : null}
       {data?.mode === "text" ? <p className="searchResultCount">{data.total.toLocaleString()} matching verse{data.total === 1 ? "" : "s"}{translation === "all" ? " across local English editions (one result per verse)" : ""}.</p> : null}
     </div>
     {error ? <p className="card" role="alert">{error}</p> : null}
@@ -143,7 +148,7 @@ function SearchContent() {
         <h2><bdi dir="auto">{strong.lemma ?? strong.strong}</bdi>{strong.transliteration ? <span className="searchTransliteration">{strong.transliteration}</span> : null}</h2>
         <p>{strong.definition ?? "No definition is available in the local lexicon."}</p>
         <p>{strong.occurrenceCount.toLocaleString()} word occurrence{strong.occurrenceCount === 1 ? "" : "s"} in the imported {strong.strong.startsWith("G") ? "Greek New Testament" : "Hebrew Old Testament"}.</p>
-        <Link href={strong.analyticsHref as Route}>Explore occurrences and word analytics →</Link>
+        <Link href={strong.analyticsHref as Route}>Lexicon &amp; Concordance →</Link>
       </article>
       {strong.samples.length ? <h2>Sample verses</h2> : null}
       {strong.samples.map((hit) => <VerseResult key={hit.reference} hit={hit} terms={[]} />)}

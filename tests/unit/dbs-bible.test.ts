@@ -67,6 +67,36 @@ describe("Digital Bible Society normalization", () => {
     expect(__testables.normalizeDbsChapterPayload([{}], 999)).toEqual([]);
   });
 
+  it("parses DBS numbered-book verse keys without swallowing the book number into the chapter", () => {
+    expect(
+      __testables.normalizeDbsChapterPayload(
+        [
+          {
+            "C110.13": "No temptation has overtaken you...",
+            "C110.1": "For I do not want you to be unaware...",
+            "C111.1": "Wrong chapter should be ignored",
+          },
+        ],
+        10,
+      ),
+    ).toEqual([
+      { verse: 1, paragraph: 1, text: "For I do not want you to be unaware..." },
+      { verse: 13, paragraph: 1, text: "No temptation has overtaken you..." },
+    ]);
+
+    expect(
+      __testables.normalizeDbsChapterPayload([{ "S11.1": "Now there was a certain man..." }], 1),
+    ).toEqual([{ verse: 1, paragraph: 1, text: "Now there was a certain man..." }]);
+
+    expect(
+      __testables.normalizeDbsChapterPayload([{ "J31.1": "The elder to the beloved Gaius..." }], 1),
+    ).toEqual([{ verse: 1, paragraph: 1, text: "The elder to the beloved Gaius..." }]);
+
+    expect(
+      __testables.normalizeDbsChapterPayload([{ "C25.17": "Therefore if anyone is in Christ..." }], 5),
+    ).toEqual([{ verse: 17, paragraph: 1, text: "Therefore if anyone is in Christ..." }]);
+  });
+
   it("rejects chapter payloads with excessive records, keys, or text", () => {
     expect(() =>
       __testables.parseAndNormalizeDbsChapterPayload(

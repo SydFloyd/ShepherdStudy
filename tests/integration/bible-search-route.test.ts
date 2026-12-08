@@ -33,11 +33,19 @@ describe("Bible search HTTP route", () => {
     expect(mocks.limit).not.toHaveBeenCalled();
   });
   it.each([{ q: "" }, { q: "x".repeat(161) }, { q: "one two three four five six seven eight nine" },
-    { q: "love", pageSize: 51 }, { q: "love", translation: "esv" }, { q: "love", page: "NaN" }, { q: "love", testament: "bad" }])("rejects invalid search input %j", async (input) => {
+    { q: "love", pageSize: 51 }, { q: "love", page: "NaN" }, { q: "love", testament: "bad" }])("rejects invalid search input %j", async (input) => {
     const response = await post(input);
     expect(response.status).toBe(400);
     expect(mocks.raw).not.toHaveBeenCalled();
     expect(mocks.resolve).not.toHaveBeenCalled();
+  });
+  it("falls back to local WEB instead of 400 when a keyword search arrives with a remote translation", async () => {
+    const response = await get({ q: "shepherd", translation: "dbs:ENGNASB" });
+    expect(response.status).toBe(200);
+    const payload = await response.json();
+    expect(payload).toMatchObject({ mode: "text", total: 1, notice: expect.stringContaining("showing WEB"), hits: [{ translation: "web" }] });
+    expect(mocks.resolve).not.toHaveBeenCalled();
+    expect(mocks.limit).not.toHaveBeenCalled();
   });
   it("rejects malformed JSON", async () => {
     const response = await POST(new Request("http://localhost/api/bible/search", { method: "POST", body: "{" }));
