@@ -36,9 +36,9 @@ export function QuickJumpPalette({ children }: { children: ReactNode }) {
   const bookmarkActions: QuickJumpAction[] = isOpen && !query.trim() ? bookmarks.slice(0, 3).map((bookmark) => ({
     id: bookmark.reference, label: bookmark.reference, href: readingLocationHref(bookmark)
   })) : [];
-  const otherActions = query.trim() ? suggestions : [...recent, ...suggestions];
+  const otherActions = query.trim() ? suggestions : recent;
   const actions = [...bookmarkActions, ...otherActions];
-  const selectedIndex = Math.min(activeIndex, actions.length - 1);
+  const selectedIndex = actions.length ? Math.min(activeIndex, actions.length - 1) : -1;
 
   useEffect(() => {
     function onShortcut(event: KeyboardEvent) {
@@ -75,7 +75,7 @@ export function QuickJumpPalette({ children }: { children: ReactNode }) {
   }, [isOpen]);
 
   useEffect(() => {
-    if (isOpen) document.getElementById(`${id}-option-${selectedIndex}`)?.scrollIntoView({ block: "nearest" });
+    if (isOpen && selectedIndex >= 0) document.getElementById(`${id}-option-${selectedIndex}`)?.scrollIntoView({ block: "nearest" });
   }, [isOpen, selectedIndex, id]);
 
   function choose(action: QuickJumpAction) {
@@ -104,9 +104,10 @@ export function QuickJumpPalette({ children }: { children: ReactNode }) {
           if (event.key === "Escape") { event.preventDefault(); event.stopPropagation(); close(); }
           else if (event.key === "ArrowDown" || event.key === "ArrowUp") {
             event.preventDefault();
+            if (!actions.length) return;
             setActiveIndex((selectedIndex + (event.key === "ArrowDown" ? 1 : actions.length - 1)) % actions.length);
             input.current?.focus();
-          } else if (event.key === "Enter" && event.target === input.current && actions[selectedIndex]) {
+          } else if (event.key === "Enter" && event.target === input.current && selectedIndex >= 0 && actions[selectedIndex]) {
             event.preventDefault(); choose(actions[selectedIndex]);
           } else if (event.key === "Tab") {
             const focusable = dialog.current?.querySelectorAll<HTMLElement>('input, button, a[href]:not([tabindex="-1"])');
@@ -116,20 +117,21 @@ export function QuickJumpPalette({ children }: { children: ReactNode }) {
             else if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first?.focus(); }
           }
         }}>
-        <div className="quickJumpHeader"><h2>Quick jump</h2><button type="button" className="secondary" onClick={close}>Close</button></div>
+        <div className="quickJumpHeader"><h2>Search or jump</h2><button type="button" className="secondary" onClick={close}>Close</button></div>
         <label className="srOnly" htmlFor={`${id}-input`}>Passage, book, word, or Strong&apos;s code</label>
         <input ref={input} id={`${id}-input`} type="text" role="combobox" autoComplete="off" maxLength={160}
-          placeholder="Passage, book, word, or Strong’s code" value={query} aria-autocomplete="list" aria-expanded="true"
-          aria-controls={`${id}-results`} aria-activedescendant={`${id}-option-${selectedIndex}`} onChange={(event) => {
+          placeholder="Passage, book, word, or Strong’s code" value={query} aria-autocomplete="list" aria-expanded={actions.length > 0}
+          aria-controls={actions.length > 0 ? `${id}-results` : undefined}
+          aria-activedescendant={selectedIndex >= 0 ? `${id}-option-${selectedIndex}` : undefined} onChange={(event) => {
             setQuery(event.target.value); setActiveIndex(0);
           }} />
-        <div className="quickJumpResultsHeader">
-          <span>{query.trim() ? "Jump to" : recent.length ? "Recent jumps & quick links" : "Quick links"}</span>
+        {query.trim() || recent.length ? <div className="quickJumpResultsHeader">
+          <span>{query.trim() ? "Jump to" : "Recent jumps"}</span>
           {!query.trim() && recent.length ? <button type="button" className="linkButton" onClick={() => {
             clearRecentJumps(); setRecent([]); setActiveIndex(0); input.current?.focus();
           }}>Clear recent jumps</button> : null}
-        </div>
-        <ul id={`${id}-results`} className="quickJumpResults" role="listbox" aria-label="Jump destinations">
+        </div> : null}
+        {actions.length ? <ul id={`${id}-results`} className="quickJumpResults" role="listbox" aria-label="Jump destinations">
           {bookmarkActions.length ? <li role="presentation" className="quickJumpBookmarkGroup">
             <span id={`${id}-bookmarks`} className="muted">Bookmarks</span>
             <ul role="group" aria-labelledby={`${id}-bookmarks`}>
@@ -137,7 +139,9 @@ export function QuickJumpPalette({ children }: { children: ReactNode }) {
             </ul>
           </li> : null}
           {otherActions.map((action, index) => renderAction(action, index + bookmarkActions.length))}
-        </ul>
+        </ul> : <p className="muted quickJumpEmpty">
+          Try a passage (<code>John 3:16</code>), book (<code>Psalm</code>), word (<code>shepherd</code>), or Strong&apos;s code (<code>G26</code>).
+        </p>}
         <p className="muted quickJumpHint">↑ ↓ choose · Enter open · Esc close. Recent jumps stay in this browser.</p>
       </div>
     </div>, document.body) : null}

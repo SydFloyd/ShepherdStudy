@@ -84,7 +84,8 @@ test("slash opens quick jump, respects typing, and Escape restores focus", async
   await page.keyboard.press("/");
   await expect(palette).toBeVisible();
   await expect(palette).toHaveAttribute("aria-modal", "true");
-  await expect(palette.getByRole("option")).toHaveCount(6);
+  await expect(palette.getByRole("option")).toHaveCount(0);
+  await expect(palette.getByText(/Try a passage/i)).toBeVisible();
   await page.keyboard.press("Escape");
   await expect(palette).toHaveCount(0);
   const jump = page.getByRole("button", { name: "Quick jump (Ctrl+K or /)", exact: true });
@@ -116,7 +117,7 @@ test("palette resolves references, filters book prefixes, navigates by keyboard,
   await expect(palette.getByRole("option").first()).toContainText("Open 1 Corinthians 10:13");
   expect(await page.evaluate((key) => JSON.parse(localStorage.getItem(key) ?? "[]").length, recentKey)).toBe(1);
   await palette.getByRole("button", { name: "Clear recent jumps" }).click();
-  await expect(palette.getByRole("option")).toHaveCount(6);
+  await expect(palette.getByRole("option")).toHaveCount(0);
   expect(await page.evaluate((key) => localStorage.getItem(key), recentKey)).toBeNull();
 });
 
@@ -176,7 +177,8 @@ test("malformed and unavailable localStorage never prevent reading controls", as
   await display.getByRole("button", { name: "Reset defaults" }).click();
   await page.keyboard.press("Escape");
   await page.keyboard.press("Control+k");
-  await expect(page.getByRole("dialog", { name: "Quick jump", exact: true }).getByRole("option")).toHaveCount(6);
+  await expect(page.getByRole("dialog", { name: "Quick jump", exact: true })).toBeVisible();
+  await expect(page.getByRole("dialog", { name: "Quick jump", exact: true }).getByRole("option")).toHaveCount(0);
   expect(errors).toEqual([]);
 });
 
@@ -184,6 +186,20 @@ test("manifest serves Scripture-first standalone application metadata", async ({
   const response = await request.get("/manifest.webmanifest");
   expect(response.status()).toBe(200);
   expect(await response.json()).toMatchObject({ name: "ShepherdStudy", short_name: "ShepherdStudy", display: "standalone", start_url: "/", icons: [{ src: "/branding/shepherdstudy_small.png", type: "image/png" }] });
+});
+
+test("desktop Tools menu lists study tools and closes on Escape", async ({ page }) => {
+  await openReadDirectory(page);
+  const tools = page.getByRole("button", { name: "Tools", exact: true });
+  await expect(tools).toHaveAttribute("aria-expanded", "false");
+  await tools.click();
+  await expect(tools).toHaveAttribute("aria-expanded", "true");
+  for (const name of ["Search", "Compare", "Interlinear", "Lexicon", "Memorize"]) {
+    await expect(page.getByRole("menuitem", { name, exact: true })).toBeVisible();
+  }
+  await page.keyboard.press("Escape");
+  await expect(tools).toHaveAttribute("aria-expanded", "false");
+  await expect(page.getByRole("menu")).toHaveCount(0);
 });
 
 test.describe("mobile reading controls", () => {

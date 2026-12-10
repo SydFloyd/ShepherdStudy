@@ -58,8 +58,8 @@ describe("instant quick-jump actions", () => {
     expect(buildQuickJumpActions("Romans 99")[0].href).toBe("/search?q=Romans+99&translation=web");
   });
 
-  it("provides six quick links without reading browser state", () => {
-    expect(buildQuickJumpActions("  ").map((action) => action.href)).toEqual(["/read", "/search", "/explore", "/compare", "/word-lens", "/word-analytics"]);
+  it("returns no redundant quick links for an empty query", () => {
+    expect(buildQuickJumpActions("  ")).toEqual([]);
   });
 });
 

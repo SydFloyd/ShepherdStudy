@@ -124,9 +124,14 @@ test("Scripture-first home exposes every primary navigation link and routes an a
   await page.goto("/?translation=web");
   await expect(page.getByRole("heading", { name: "Begin with Scripture." })).toBeVisible();
   const nav = page.locator("nav.nav");
-  for (const [name, href] of [["Read", "/read"], ["Explore", "/explore"], ["Study", "/study"], ["Search", "/search"], ["Compare", "/compare"], ["Interlinear", "/word-lens"], ["Memorize", "/memorize"]]) {
+  for (const [name, href] of [["Read", "/read"], ["Explore", "/explore"], ["Study", "/study"]]) {
     await expect(nav.getByRole("link", { name, exact: true })).toHaveAttribute("href", href);
   }
+  await nav.getByRole("button", { name: "Tools", exact: true }).click();
+  for (const [name, href] of [["Search", "/search"], ["Compare", "/compare"], ["Interlinear", "/word-lens"], ["Lexicon", "/word-analytics"], ["Memorize", "/memorize"]]) {
+    await expect(nav.getByRole("menuitem", { name, exact: true })).toHaveAttribute("href", href);
+  }
+  await page.keyboard.press("Escape");
   await page.getByRole("textbox", { name: "Read, search, or ask a study question" }).fill("1 Cor 10:13");
   await page.getByRole("button", { name: "Open", exact: true }).click();
   await expect(page).toHaveURL(/\/passage\/1-corinthians\/10\?/);
@@ -505,7 +510,7 @@ test.describe("mobile navigation and layout", () => {
     await expect(toggle).toHaveAttribute("aria-expanded", "false");
     await toggle.click();
     await expect(toggle).toHaveAttribute("aria-expanded", "true");
-    for (const name of ["Read", "Explore", "Study", "Search", "Compare", "Interlinear", "Memorize"]) await expect(page.getByRole("menuitem", { name, exact: true })).toBeVisible();
+    for (const name of ["Read", "Explore", "Study", "Search", "Compare", "Interlinear", "Lexicon", "Memorize"]) await expect(page.getByRole("menuitem", { name, exact: true })).toBeVisible();
     await page.keyboard.press("Escape");
     await expect(page.getByRole("menu")).toHaveCount(0);
     await expect(toggle).toHaveAttribute("aria-expanded", "false");

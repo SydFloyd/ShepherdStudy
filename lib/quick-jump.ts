@@ -7,15 +7,10 @@ export type QuickJumpAction = { id: string; label: string; href: string };
 export const RECENT_JUMPS_KEY = "shepherdstudy.recentJumps.v1";
 type JumpStorage = Pick<Storage, "getItem" | "setItem" | "removeItem">;
 
-const QUICK_LINKS: QuickJumpAction[] = [
-  ["read", "Read Scripture"], ["search", "Search Scripture"], ["explore", "Explore Knowledge Tree"],
-  ["compare", "Compare translations"], ["word-lens", "Interlinear"], ["word-analytics", "Hebrew & Greek Lexicon"]
-].map(([path, label]) => ({ id: path, label, href: `/${path}` }));
-
 /** No requests, timers, or browser state: the complete result set is immediate. */
 export function buildQuickJumpActions(input: string): QuickJumpAction[] {
   const query = input.trim().slice(0, 160);
-  if (!query) return QUICK_LINKS.map((action) => ({ ...action }));
+  if (!query) return [];
   const parsed = parseBibleSearchQuery(query);
   if (parsed.mode === "reference") {
     const book = getBibleBook(parsed.reference.book);
