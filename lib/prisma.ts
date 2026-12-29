@@ -1,12 +1,13 @@
+import { PrismaNeon } from "@prisma/adapter-neon";
 import { PrismaClient } from "@prisma/client";
 
-declare global {
-  var prisma: PrismaClient | undefined;
-}
+import { databaseRequest } from "@/lib/db-request";
 
-export const prisma =
-  global.prisma ??
-  new PrismaClient({
+const globalForPrisma = globalThis as typeof globalThis & { prisma?: PrismaClient };
+
+function createPrismaClient() {
+  return new PrismaClient({
+    adapter: new PrismaNeon({ connectionString: process.env.DATABASE_URL }),
     log: process.env.NODE_ENV === "development" ? ["warn", "error"] : ["error"],
     transactionOptions: {
       // Reduce transient quota transaction failures during short DB/pool stalls.
@@ -14,7 +15,18 @@ export const prisma =
       timeout: 15_000
     }
   });
-
-if (process.env.NODE_ENV !== "production") {
-  global.prisma = prisma;
 }
+
+function getPrismaClient() {
+  const request = databaseRequest.getStore();
+  if (request) return request.prisma ??= createPrismaClient();
+  return globalForPrisma.prisma ??= createPrismaClient();
+}
+
+export const prisma = new Proxy({} as PrismaClient, {
+  get(_target, property) {
+    const client = getPrismaClient();
+    const value = Reflect.get(client, property, client);
+    return typeof value === "function" ? value.bind(client) : value;
+  }
+});

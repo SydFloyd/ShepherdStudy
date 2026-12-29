@@ -19,6 +19,7 @@ function getStripeClient() {
   }
 
   const client = new Stripe(secretKey, {
+    httpClient: Stripe.createFetchHttpClient(),
     appInfo: { name: "ShepherdStudy" },
     maxNetworkRetries: 2,
     timeout: 10_000

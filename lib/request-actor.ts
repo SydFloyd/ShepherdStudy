@@ -1,5 +1,7 @@
 import { createHash, createHmac, timingSafeEqual } from "node:crypto";
 
+import { databaseRequest } from "@/lib/db-request";
+
 export type RequestHeaderSource =
   | Headers
   | Record<string, string | string[] | undefined>;
@@ -58,26 +60,32 @@ function isTrustedCloudflareProxy(headers: RequestHeaderSource) {
   return timingSafeEqual(expectedDigest, presentedDigest);
 }
 
-export function getPseudonymousRequestActor(
-  headers: RequestHeaderSource,
-  options: { includeUserAgent?: boolean } = {}
-) {
-  // Vercel overwrites x-vercel-forwarded-for, so it is the default trusted
-  // source there. A Cloudflare proxy may override that only by presenting a
-  // server-configured shared secret; cf-connecting-ip alone is client-spoofable
-  // when a deployment's direct Vercel URL remains reachable.
+function clientIp(headers: RequestHeaderSource) {
+  // Only the Worker can provide the ASSETS binding. At other origins a
+  // client can forge cf-connecting-ip unless a trusted proxy authenticates.
+  if (databaseRequest.getStore()?.assets) {
+    return firstForwardedIp(getHeader(headers, "cf-connecting-ip")) ?? "unknown-ip";
+  }
   const vercelIp = firstForwardedIp(
     getHeader(headers, "x-vercel-forwarded-for")
   );
   const cloudflareIp = isTrustedCloudflareProxy(headers)
     ? firstForwardedIp(getHeader(headers, "cf-connecting-ip"))
     : undefined;
-  const firstIp =
+  return (
     cloudflareIp ||
     vercelIp ||
     firstForwardedIp(getHeader(headers, "x-real-ip")) ||
     firstForwardedIp(getHeader(headers, "x-forwarded-for")) ||
-    "unknown-ip";
+    "unknown-ip"
+  );
+}
+
+export function getPseudonymousRequestActor(
+  headers: RequestHeaderSource,
+  options: { includeUserAgent?: boolean } = {}
+) {
+  const firstIp = clientIp(headers);
   const material = options.includeUserAgent
     ? `${firstIp}|${getHeader(headers, "user-agent") ?? "unknown"}`
     : firstIp;

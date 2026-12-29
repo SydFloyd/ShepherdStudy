@@ -1,6 +1,5 @@
 import bcrypt from "bcryptjs";
 import type { NextAuthOptions } from "next-auth";
-import CredentialsProvider from "next-auth/providers/credentials";
 
 import {
   checkLoginRateLimit,
@@ -8,6 +7,7 @@ import {
   recordLoginFailure
 } from "@/lib/auth-rate-limit";
 import { logEvent } from "@/lib/logger";
+import { CredentialsProvider } from "@/lib/next-auth";
 import { prisma } from "@/lib/prisma";
 import { getRequestIdFromHeaders } from "@/lib/request-context";
 

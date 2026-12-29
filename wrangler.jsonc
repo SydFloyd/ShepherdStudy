@@ -1,0 +1,23 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "shepherd-study",
+  "compatibility_date": "2026-09-26",
+  "compatibility_flags": ["nodejs_compat"],
+  "main": "worker.ts",
+  "assets": {
+    "directory": "dist/client",
+    "not_found_handling": "none",
+    "binding": "ASSETS",
+    "run_worker_first": ["/_shepherd-data/*"]
+  },
+  "workers_dev": true,
+  "triggers": { "crons": ["17 3 * * *"] },
+  "env": {
+    "production": {
+      "name": "shepherd-study",
+      "workers_dev": true,
+      "triggers": { "crons": ["17 3 * * *"] },
+      "routes": [{ "pattern": "shepstudy.com", "custom_domain": true }]
+    }
+  }
+}

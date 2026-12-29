@@ -1,10 +1,10 @@
 import "server-only";
 
-import { readFileSync } from "node:fs";
 import path from "node:path";
 
 import { BIBLE_BOOKS, getBibleBook } from "@/lib/bible-books";
-import { getKnowledgeTreeNode, getKnowledgeTreeRoots } from "@/lib/knowledge-tree";
+import { dataLoader, localFileSystem, readAssetBuffer, readAssetJson } from "@/lib/data-assets";
+import { ensureKnowledgeTreeLoaded, getKnowledgeTreeNode, getKnowledgeTreeRoots } from "@/lib/knowledge-tree";
 import type { KnowledgeTreeDetail, KnowledgeTreeSummary } from "@/lib/knowledge-tree-contract";
 import { SEMANTIC_DISCOVERY_NOTE } from "@/lib/semantic-contract";
 import type { KnowledgeTreeMapData, LeafMemberReferences, SemanticReference, VerseSemanticProfile } from "@/lib/semantic-contract";
@@ -25,9 +25,22 @@ export function canonicalKey(book: string, chapter: number, verse: number): stri
 
 let verseIndex: { meta: VerseMeta; byReference: ReadonlyMap<string, number> } | undefined;
 
+export const ensureSemanticVerseIndexLoaded = dataLoader(
+  () => !!verseIndex,
+  getSemanticVerseIndex,
+  async (assets) => {
+    indexVerses(await readAssetJson<VerseMeta>(assets, "semantic/verse-meta.json"));
+  }
+);
+
 export function getSemanticVerseIndex() {
   if (verseIndex) return verseIndex;
+  const { readFileSync } = localFileSystem();
   const meta = JSON.parse(readFileSync(path.join(process.cwd(), "data/semantic/verse-meta.json"), "utf8")) as VerseMeta;
+  return indexVerses(meta);
+}
+
+function indexVerses(meta: VerseMeta) {
   if (meta.schemaVersion !== 1 || meta.verseCount !== 31_098 || meta.verses.length !== meta.verseCount ||
       JSON.stringify(meta.books) !== JSON.stringify(BIBLE_BOOKS.map((book) => book.name))) {
     throw new Error("Invalid semantic verse metadata.");
@@ -49,12 +62,30 @@ let cached: {
   paths: Map<string, VerseSemanticProfile["neighborhoodPath"]>; map: KnowledgeTreeMapData;
 } | undefined;
 
+export const ensureSemanticNeighborsLoaded = dataLoader(
+  () => !!cached,
+  load,
+  async (assets) => {
+    const [buffer, coordinates] = await Promise.all([
+      readAssetBuffer(assets, "semantic/neighbors.bin"),
+      readAssetJson<Coordinates>(assets, "semantic/tree-coords.json"),
+      ensureSemanticVerseIndexLoaded(),
+      ensureKnowledgeTreeLoaded()
+    ]);
+    indexNeighbors(buffer, coordinates);
+  }
+);
+
 function load() {
   if (cached) return cached;
-  // Literal paths are intentional: Next's file tracing includes only these small assets.
+  const { readFileSync } = localFileSystem();
   const buffer = readFileSync(path.join(process.cwd(), "data/semantic/neighbors.bin"));
-  const { meta, byReference } = getSemanticVerseIndex();
   const coordinates = JSON.parse(readFileSync(path.join(process.cwd(), "data/semantic/tree-coords.json"), "utf8")) as Coordinates;
+  return indexNeighbors(buffer, coordinates);
+}
+
+function indexNeighbors(buffer: Buffer, coordinates: Coordinates) {
+  const { meta, byReference } = getSemanticVerseIndex();
   if (buffer.toString("ascii", 0, 4) !== "SSNB" || buffer.readUInt16LE(4) !== 1 || buffer.readUInt16LE(6) !== 10 ||
       buffer.readUInt32LE(8) !== 31_098 || buffer.readUInt32LE(12) !== 0 || buffer.length !== HEADER_SIZE + 31_098 * RECORD_SIZE ||
       meta.modelId !== "gemma2" || meta.k !== 10 || meta.leafIds.length !== 279 || new Set(meta.leafIds).size !== 279 ||

@@ -1,6 +1,3 @@
-import { request as httpRequest } from "node:http";
-import { request as httpsRequest } from "node:https";
-
 import { unstable_cache } from "next/cache";
 import { z } from "zod";
 
@@ -216,134 +213,77 @@ function getDbsBaseUrl() {
   return url;
 }
 
-function requestDbsTextOnce(
+async function requestDbsTextOnce(
   url: URL,
   maxBytes: number,
   timeoutMs = DBS_TIMEOUT_MS,
 ): Promise<string> {
-  return new Promise((resolve, reject) => {
-    const request = url.protocol === "http:" ? httpRequest : httpsRequest;
-    let settled = false;
-    const clearWallClockTimeout = () => {
-      clearTimeout(wallClockTimeout);
-    };
-    const finishWithError = (error: Error) => {
-      if (settled) {
-        return;
-      }
-      settled = true;
-      clearWallClockTimeout();
-      reject(error);
-    };
-    const finishWithSuccess = (value: string) => {
-      if (settled) {
-        return;
-      }
-      settled = true;
-      clearWallClockTimeout();
-      resolve(value);
-    };
-
-    const req = request(
-      url,
-      {
-        headers: {
-          Accept: "application/json",
-          "Accept-Encoding": "identity",
-          "User-Agent": DBS_USER_AGENT,
-        },
-      },
-      (response) => {
-        const status = response.statusCode ?? 0;
-        if (status < 200 || status >= 300) {
-          finishWithError(
-            new DbsBibleError(
-              `The Digital Bible Society API returned ${status || "an invalid status"}.`,
-              status === 404 ? "not_found" : "unavailable",
-              status || undefined,
-              status === 429 || status >= 500,
-            ),
-          );
-          response.destroy();
-          return;
-        }
-
-        const rawContentType = response.headers["content-type"];
-        const contentType = Array.isArray(rawContentType)
-          ? rawContentType[0]
-          : rawContentType;
-        if (!contentType?.toLowerCase().includes("application/json")) {
-          finishWithError(
-            new DbsBibleError(
-              "The Digital Bible Society returned an unexpected content type.",
-              "invalid_response",
-            ),
-          );
-          response.destroy();
-          return;
-        }
-
-        const declaredLength = Number(response.headers["content-length"]);
-        if (Number.isFinite(declaredLength) && declaredLength > maxBytes) {
-          finishWithError(
-            new DbsBibleError(
-              "The Digital Bible Society response was unexpectedly large.",
-              "invalid_response",
-            ),
-          );
-          response.destroy();
-          return;
-        }
-
-        const chunks: Buffer[] = [];
-        let receivedBytes = 0;
-        response.on("data", (chunk: Buffer | string) => {
-          const buffer = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
-          receivedBytes += buffer.length;
-          if (receivedBytes > maxBytes) {
-            response.destroy(
-              new DbsBibleError(
-                "The Digital Bible Society response was unexpectedly large.",
-                "invalid_response",
-              ),
-            );
-            return;
-          }
-          chunks.push(buffer);
-        });
-        response.on("error", finishWithError);
-        response.on("aborted", () => {
-          finishWithError(
-            new DbsBibleError(
-              "The Digital Bible Society response ended unexpectedly.",
-              "unavailable",
-              undefined,
-              true,
-            ),
-          );
-        });
-        response.on("end", () => {
-          finishWithSuccess(Buffer.concat(chunks).toString("utf8"));
-        });
-      },
-    );
-
-    const timeoutError = () =>
-      new DbsBibleError(
-        "The Digital Bible Society request timed out.",
-        "unavailable",
-        undefined,
-        true,
+  const controller = new AbortController();
+  // The same deadline covers both connection time and a slowly streaming body.
+  const deadline = setTimeout(() => controller.abort(), timeoutMs);
+  const checkSize = (bytes: number) => {
+    if (bytes > maxBytes) {
+      throw new DbsBibleError(
+        "The Digital Bible Society response was unexpectedly large.",
+        "invalid_response",
       );
-    const wallClockTimeout = setTimeout(() => {
-      req.destroy(timeoutError());
-    }, timeoutMs);
-    req.setTimeout(timeoutMs, () => {
-      req.destroy(timeoutError());
+    }
+  };
+
+  try {
+    const response = await fetch(url, {
+      headers: {
+        Accept: "application/json",
+        "Accept-Encoding": "identity",
+        "User-Agent": DBS_USER_AGENT,
+      },
+      redirect: "manual",
+      cache: "no-store",
+      signal: controller.signal,
     });
-    req.on("error", finishWithError);
-    req.end();
-  });
+    if (!response.ok) {
+      const { status } = response;
+      throw new DbsBibleError(
+        `The Digital Bible Society API returned ${status}.`,
+        status === 404 ? "not_found" : "unavailable",
+        status,
+        status === 429 || status >= 500,
+      );
+    }
+    if (!response.headers.get("content-type")?.toLowerCase().includes("application/json")) {
+      throw new DbsBibleError(
+        "The Digital Bible Society returned an unexpected content type.",
+        "invalid_response",
+      );
+    }
+    checkSize(Number(response.headers.get("content-length")));
+    if (!response.body) return "";
+
+    const reader = response.body.getReader();
+    const decoder = new TextDecoder();
+    let receivedBytes = 0;
+    let text = "";
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) return text + decoder.decode();
+      receivedBytes += value.byteLength;
+      checkSize(receivedBytes);
+      text += decoder.decode(value, { stream: true });
+    }
+  } catch (error) {
+    if (error instanceof DbsBibleError) throw error;
+    throw new DbsBibleError(
+      controller.signal.aborted
+        ? "The Digital Bible Society request timed out."
+        : "The Digital Bible Society is temporarily unavailable.",
+      "unavailable",
+      undefined,
+      true,
+    );
+  } finally {
+    clearTimeout(deadline);
+    controller.abort();
+  }
 }
 
 function requestDbsText(url: URL, maxBytes: number): Promise<string> {

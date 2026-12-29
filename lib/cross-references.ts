@@ -1,6 +1,5 @@
 import "server-only";
 
-import { readFileSync } from "node:fs";
 import path from "node:path";
 
 import { resolveExactBibleBook } from "@/lib/bible";
@@ -9,7 +8,8 @@ import { CROSS_REFERENCE_ATTRIBUTION } from "@/lib/cross-references-contract";
 import type {
   CrossReference, CrossReferenceMeta, CrossReferencePreviewTranslation, CrossReferenceResult
 } from "@/lib/cross-references-contract";
-import { canonicalKey, getSemanticVerseIndex } from "@/lib/semantic-neighbors";
+import { dataLoader, localFileSystem, readAssetBuffer, readAssetJson } from "@/lib/data-assets";
+import { canonicalKey, ensureSemanticVerseIndexLoaded, getSemanticVerseIndex } from "@/lib/semantic-neighbors";
 
 const HEADER_SIZE = 16;
 const OFFSET_SIZE = 4;
@@ -19,10 +19,28 @@ const COMPARE_TRANSLATIONS = { web: "web,kjv,asv", kjv: "kjv,web,asv", asv: "asv
 let cached: { buffer: Buffer; meta: CrossReferenceMeta; edgeStart: number } | undefined;
 let nextVerse: Uint16Array | undefined;
 
+export const ensureCrossReferencesLoaded = dataLoader(
+  () => !!cached,
+  load,
+  async (assets) => {
+    const [buffer, meta] = await Promise.all([
+      readAssetBuffer(assets, "crossrefs/crossrefs.bin"),
+      readAssetJson<CrossReferenceMeta>(assets, "crossrefs/meta.json"),
+      ensureSemanticVerseIndexLoaded()
+    ]);
+    indexCrossReferences(buffer, meta);
+  }
+);
+
 function load() {
   if (cached) return cached;
+  const { readFileSync } = localFileSystem();
   const buffer = readFileSync(path.join(process.cwd(), "data/crossrefs/crossrefs.bin"));
   const meta = JSON.parse(readFileSync(path.join(process.cwd(), "data/crossrefs/meta.json"), "utf8")) as CrossReferenceMeta;
+  return indexCrossReferences(buffer, meta);
+}
+
+function indexCrossReferences(buffer: Buffer, meta: CrossReferenceMeta) {
   const { meta: verseMeta } = getSemanticVerseIndex();
   const edgeStart = HEADER_SIZE + (verseMeta.verseCount + 1) * OFFSET_SIZE;
   if (buffer.length < edgeStart || buffer.toString("ascii", 0, 4) !== "SSXR" ||

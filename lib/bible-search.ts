@@ -9,7 +9,7 @@ import {
   resolveSmartSearchClauses, smartWordSearchTerms
 } from "@/lib/bible-search-query";
 import type { BibleSearchInput, BibleSearchTerm } from "@/lib/bible-search-query";
-import { searchKnowledgeTree } from "@/lib/knowledge-tree";
+import { ensureKnowledgeTreeLoaded, searchKnowledgeTree } from "@/lib/knowledge-tree";
 import type { KnowledgeTreeMatch } from "@/lib/knowledge-tree-contract";
 import { prisma } from "@/lib/prisma";
 import { buildPassagePath } from "@/lib/scripture";
@@ -174,6 +174,7 @@ export async function searchBible(input: BibleSearchInput): Promise<BibleSearchR
     const key = `${row.bookOrder}:${row.chapter}:${row.verse}`;
     grouped.set(key, [...(grouped.get(key) ?? []), row]);
   }
+  await ensureKnowledgeTreeLoaded();
   return { mode: "text", query: input.q, terms: clauses.terms, match: input.match, section: input.section,
     ...(smart?.ignoredStopWords.length ? { ignoredStopWords: smart.ignoredStopWords } : {}),
     relatedNeighborhoods: searchKnowledgeTree(input.q, 3).map(({ id, label }) => ({ id, label })),

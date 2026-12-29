@@ -1,9 +1,9 @@
 import "server-only";
 
-import { readFileSync } from "node:fs";
 import path from "node:path";
 
 import { BIBLE_BOOKS } from "@/lib/bible-books";
+import { dataLoader, localFileSystem, readAssetJson } from "@/lib/data-assets";
 import type {
   GroundedStudyCandidates,
   KnowledgeTreeDetail,
@@ -51,7 +51,7 @@ let cached: {
   meta: KnowledgeTreeMeta;
   roots: KnowledgeTreeSummary[];
   nodes: Map<string, KnowledgeTreeNode>;
-  search: SearchEntry[];
+  search?: SearchEntry[];
 } | undefined;
 
 function summarize(node: KnowledgeTreeNode): KnowledgeTreeSummary {
@@ -59,11 +59,22 @@ function summarize(node: KnowledgeTreeNode): KnowledgeTreeSummary {
   return { id, label, level, parent_id, keywords, verse_count, ot_count, nt_count, top_books };
 }
 
+export const ensureKnowledgeTreeLoaded = dataLoader(
+  () => !!cached,
+  loadTree,
+  async (assets) => {
+    indexTree(await readAssetJson<CompactTree>(assets, "knowledge-tree.json"));
+  }
+);
+
 function loadTree() {
   if (cached) return cached;
-  // A literal project-relative path lets Next trace this server asset into deployments.
-  // Parsing and search indexing happen once per server process, only on first use.
+  const { readFileSync } = localFileSystem();
   const tree = JSON.parse(readFileSync(path.join(process.cwd(), "data/knowledge-tree.json"), "utf8")) as CompactTree;
+  return indexTree(tree);
+}
+
+function indexTree(tree: CompactTree) {
   const nodes = new Map(tree.nodes.map((node): [string, KnowledgeTreeNode] => [node.id, {
     ...node,
     top_books: node.top_books.map((book) => ({ ...book, name: booksByCode.get(book.book)?.name ?? book.book }))
@@ -86,21 +97,26 @@ function loadTree() {
       }
     },
     nodes,
-    roots: tree.root_ids.map((id) => summarize(nodes.get(id)!)),
-    search: allNodes.map((node) => ({
-      node,
-      label: new Set(tokens(node.label)),
-      keywords: new Set(node.keywords.flatMap(tokens)),
-      books: new Set(node.top_books.flatMap((book) => tokens(`${book.book} ${book.name}`))),
-      references: new Set(node.exemplars.flatMap((exemplar) => tokens(exemplar.reference))),
-      text: new Set(node.exemplars.flatMap((exemplar) => tokens(exemplar.text))),
-      phrases: {
-        label: normalize(node.label), keywords: node.keywords.map(normalize),
-        exemplars: node.exemplars.map((exemplar) => normalize(`${exemplar.reference} ${exemplar.text}`))
-      }
-    }))
+    roots: tree.root_ids.map((id) => summarize(nodes.get(id)!))
   };
   return cached;
+}
+
+// Browsing roots, maps and verse neighbors doesn't require a text index.
+function getSearchIndex() {
+  const tree = loadTree();
+  return tree.search ??= Array.from(tree.nodes.values(), (node) => ({
+    node,
+    label: new Set(tokens(node.label)),
+    keywords: new Set(node.keywords.flatMap(tokens)),
+    books: new Set(node.top_books.flatMap((book) => tokens(`${book.book} ${book.name}`))),
+    references: new Set(node.exemplars.flatMap((exemplar) => tokens(exemplar.reference))),
+    text: new Set(node.exemplars.flatMap((exemplar) => tokens(exemplar.text))),
+    phrases: {
+      label: normalize(node.label), keywords: node.keywords.map(normalize),
+      exemplars: node.exemplars.map((exemplar) => normalize(`${exemplar.reference} ${exemplar.text}`))
+    }
+  }));
 }
 
 export function getKnowledgeTreeMeta(): KnowledgeTreeMeta {
@@ -137,7 +153,7 @@ export function searchKnowledgeTree(query: string, limit = 20): KnowledgeTreeMat
   if (terms.length === 0) return [];
   const phrase = normalize(query);
   const matches: KnowledgeTreeMatch[] = [];
-  for (const entry of loadTree().search) {
+  for (const entry of getSearchIndex()) {
     let score = 0;
     const reasons: string[] = [];
     const fields = [

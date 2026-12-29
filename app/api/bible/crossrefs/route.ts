@@ -2,7 +2,7 @@ import { NextResponse } from "next/server";
 import { z } from "zod";
 
 import { bibleTranslationIdSchema, getLocalBibleVersion, resolveExactBibleBook, toBibleSourceInfo } from "@/lib/bible";
-import { getCrossReferencePreviewVerses, getVerseCrossReferences } from "@/lib/cross-references";
+import { ensureCrossReferencesLoaded, getCrossReferencePreviewVerses, getVerseCrossReferences } from "@/lib/cross-references";
 import { CROSS_REFERENCE_ATTRIBUTION } from "@/lib/cross-references-contract";
 import type { CrossReferencesResponse } from "@/lib/cross-references-contract";
 import { prisma } from "@/lib/prisma";
@@ -31,6 +31,7 @@ export async function GET(request: Request) {
 
   const { ref, translation, limit } = parsed.data;
   const previewTranslation = translation === "kjv" || translation === "asv" ? translation : "web";
+  await ensureCrossReferencesLoaded();
   const result = getVerseCrossReferences(ref.book, ref.chapter, ref.verse, limit, previewTranslation);
   if (!result) {
     return NextResponse.json({ error: "Verse is not indexed for cross-references." }, { status: 404 });

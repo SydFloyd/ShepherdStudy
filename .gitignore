@@ -1,5 +1,9 @@
 node_modules
 .next
+.vinext
+dist
+.wrangler
+.dev.vars*
 next-env.d.ts
 .env
 .env.*

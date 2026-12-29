@@ -2,6 +2,7 @@
   "name": "bible-study-mvp",
   "version": "0.1.0",
   "private": true,
+  "type": "module",
   "engines": {
     "node": ">=24.0.0"
   },
@@ -15,6 +16,9 @@
   "scripts": {
     "dev": "next dev",
     "build": "prisma generate && next build",
+    "build:vinext": "prisma generate && vinext build",
+    "build:production": "prisma generate && CLOUDFLARE_ENV=production vinext build",
+    "deploy:production": "npm run build:production && wrangler deploy --config dist/server/wrangler.json",
     "start": "next start",
     "postinstall": "prisma generate",
     "lint": "eslint .",
@@ -37,30 +41,40 @@
     "prewarm:word-lens": "node scripts/prewarm-word-lens-cache.mjs"
   },
   "dependencies": {
+    "@neondatabase/serverless": "^1.2.2",
+    "@prisma/adapter-neon": "^6.19.3",
     "@prisma/client": "^6.19.3",
     "@sentry/nextjs": "^10.69.0",
+    "@vinext/cloudflare": "^1.5.1",
     "adm-zip": "^0.6.0",
     "bcryptjs": "^2.4.3",
-    "next": "^16.3.0",
+    "next": "^16.5.3",
     "next-auth": "^4.24.15",
     "openai": "^4.79.0",
-    "react": "^18.3.1",
-    "react-dom": "^18.3.1",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
     "react-markdown": "^10.1.0",
+    "react-server-dom-webpack": "^19.3.1",
     "remark-gfm": "^4.0.1",
     "stripe": "^22.4.0",
+    "vinext": "^1.4.9",
     "zod": "^3.24.1"
   },
   "devDependencies": {
+    "@cloudflare/vite-plugin": "^1.72.4",
     "@playwright/test": "^1.62.1",
     "@types/bcryptjs": "^2.4.6",
     "@types/node": "^22.20.1",
-    "@types/react": "^18.3.31",
-    "@types/react-dom": "^18.3.5",
+    "@types/react": "^19.3.4",
+    "@types/react-dom": "^19.3.0",
+    "@vitejs/plugin-react": "^6.4.0",
+    "@vitejs/plugin-rsc": "^0.5.41",
     "eslint": "^9.39.5",
-    "eslint-config-next": "^16.3.0",
+    "eslint-config-next": "^16.5.3",
     "prisma": "^6.19.3",
     "typescript": "^5.7.3",
-    "vitest": "^4.1.10"
+    "vite": "^8.4.6",
+    "vitest": "^4.1.10",
+    "wrangler": "^4.177.0"
   }
 }

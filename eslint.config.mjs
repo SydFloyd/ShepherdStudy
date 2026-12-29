@@ -7,6 +7,8 @@ export default [
   {
     ignores: [
       ".next/**",
+      "dist/**",
+      ".wrangler/**",
       "node_modules/**",
       "prisma/migrations/**",
       "data/**"

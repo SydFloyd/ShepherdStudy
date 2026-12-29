@@ -2,14 +2,15 @@ import type { Metadata } from "next";
 import { Suspense } from "react";
 
 import { KnowledgeTreeExplorer } from "@/components/knowledge-tree-explorer";
-import { getKnowledgeTreeMeta, getKnowledgeTreeRoots } from "@/lib/knowledge-tree";
+import { ensureKnowledgeTreeLoaded, getKnowledgeTreeMeta, getKnowledgeTreeRoots } from "@/lib/knowledge-tree";
 
 export const metadata: Metadata = {
   title: "Explore Scripture by Meaning | ShepherdStudy",
   description: "Browse measured semantic neighborhoods and return to Scripture in context. An exploratory discovery aid, not doctrinal authority."
 };
 
-export default function ExplorePage() {
+export default async function ExplorePage() {
+  await ensureKnowledgeTreeLoaded();
   return (
     <section className="grid explorePage">
       <header className="card exploreHeader">

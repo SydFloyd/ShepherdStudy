@@ -5,7 +5,7 @@ import { getLocalBibleVersion, toBibleSourceInfo } from "@/lib/bible";
 import { prisma } from "@/lib/prisma";
 import { SEMANTIC_DISCOVERY_NOTE } from "@/lib/semantic-contract";
 import type { SemanticPreview, SemanticReference } from "@/lib/semantic-contract";
-import { canonicalKey, getLeafMemberReferences, getVerseSemanticProfile } from "@/lib/semantic-neighbors";
+import { canonicalKey, ensureSemanticNeighborsLoaded, getLeafMemberReferences, getVerseSemanticProfile } from "@/lib/semantic-neighbors";
 import { buildPassagePath, parseScriptureReference } from "@/lib/scripture";
 
 const querySchema = z.object({
@@ -35,6 +35,7 @@ export async function GET(request: Request) {
     previewNotice: input.translation !== previewTranslation ? "Previews use the local public-domain WEB edition." : null,
     disclaimer: SEMANTIC_DISCOVERY_NOTE
   };
+  await ensureSemanticNeighborsLoaded();
   const profile = input.ref ? getVerseSemanticProfile(input.ref, input.limit) : null;
   const leaf = input.leaf ? getLeafMemberReferences(input.leaf, input.page, input.pageSize) : null;
   if (!profile && !leaf) return NextResponse.json({ error: "Verse or leaf is not indexed for semantic discovery." }, { status: 404 });

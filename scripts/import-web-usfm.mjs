@@ -2,9 +2,12 @@ import { mkdir, readFile, readdir, writeFile } from "node:fs/promises";
 import path from "node:path";
 
 import AdmZip from "adm-zip";
+import { PrismaNeon } from "@prisma/adapter-neon";
 import { PrismaClient } from "@prisma/client";
 
-const prisma = new PrismaClient();
+const prisma = new PrismaClient({
+  adapter: new PrismaNeon({ connectionString: process.env.DATABASE_URL })
+});
 
 const PROJECT_ROOT = process.cwd();
 const DOWNLOAD_DIR = path.join(PROJECT_ROOT, "data", "downloads");

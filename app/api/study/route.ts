@@ -23,7 +23,7 @@ import {
 } from "@/lib/esv-compliance";
 import { mapAiErrorToResponse } from "@/lib/openai-errors";
 import { generateStudyRecommendations } from "@/lib/openai";
-import { getGroundedStudyCandidates } from "@/lib/knowledge-tree";
+import { ensureKnowledgeTreeLoaded, getGroundedStudyCandidates } from "@/lib/knowledge-tree";
 import { consumeQuota } from "@/lib/quota";
 import { readJsonBody, requestBodyErrorResponse } from "@/lib/request-body";
 import { getRequestId } from "@/lib/request-context";
@@ -268,6 +268,7 @@ export async function POST(req: Request) {
     ]).slice(0, 8);
     const promptWithoutReferences = promptExtraction.residualText;
     const hasPromptText = hasMeaningfulPromptText(promptWithoutReferences);
+    if (hasPromptText) await ensureKnowledgeTreeLoaded();
     const groundedCandidates = hasPromptText
       ? getGroundedStudyCandidates(normalizedPrompt)
       : undefined;

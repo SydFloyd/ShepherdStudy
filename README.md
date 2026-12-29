@@ -89,11 +89,9 @@ list only its public registration hostnames.
 Set `ESV_API_KEY` to offer the English Standard Version. ESV text is fetched
 server-side; never expose this token through a `NEXT_PUBLIC_` variable.
 
-Direct Vercel deployments use Vercel's authenticated forwarded-IP header for
-anonymous quotas and rate limits. If Cloudflare proxies the site, set a random
-32+ character `CLOUDFLARE_PROXY_SECRET` in the app and configure Cloudflare to
-overwrite `x-shepherdstudy-cloudflare-proxy-secret` with the same value. Keep
-the direct Vercel origin restricted; never accept that header from visitors.
+The Cloudflare Worker uses the edge-provided `cf-connecting-ip` for anonymous
+quotas and rate limits. On a separate Node origin, that header requires an
+authenticated proxy with a shared `CLOUDFLARE_PROXY_SECRET`.
 
 3. Generate Prisma client and migrate DB:
 
@@ -113,6 +111,21 @@ npm run dev
 ```
 
 Open `http://localhost:3000`.
+
+## Cloudflare Workers
+
+`npm run build:vinext` builds the Worker in `dist/server` and static assets in
+`dist/client`. The six discovery files under `_shepherd-data` are accessed
+through the Worker’s `ASSETS` binding. Keep the matching `run_worker_first`
+rule so direct requests receive a 404.
+
+`npm run build:production` selects the `shepstudy.com` custom domain. The
+`www` redirect also requires routing that hostname to this Worker. Provide
+public `NEXT_PUBLIC_*` settings at build time and configure server credentials
+as Worker secrets. Prisma uses a Neon `DATABASE_URL` at runtime. Migrations
+use `DIRECT_URL` separately. The daily cleanup runs at 03:17 UTC when
+`CRON_SECRET` is configured. Use at least 16 characters for that binding.
+`SENTRY_DSN` enables server error envelopes.
 
 ## Privacy-first AI configuration
 

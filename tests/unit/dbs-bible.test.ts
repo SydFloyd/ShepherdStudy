@@ -1,6 +1,3 @@
-import { createServer } from "node:http";
-import type { AddressInfo } from "node:net";
-
 import { __testables, DbsBibleError, getDbsBookId } from "@/lib/dbs-bible";
 
 function deferred() {
@@ -281,36 +278,59 @@ describe("Digital Bible Society normalization", () => {
 
 describe("Digital Bible Society request protection", () => {
   it("enforces a wall-clock deadline even while response bytes arrive", async () => {
-    const server = createServer((_request, response) => {
-      response.writeHead(200, { "Content-Type": "application/json" });
-      const interval = setInterval(() => response.write(" "), 10);
-      response.once("close", () => clearInterval(interval));
-    });
-    await new Promise<void>((resolve, reject) => {
-      server.once("error", reject);
-      server.listen(0, "127.0.0.1", () => {
-        server.off("error", reject);
-        resolve();
+    vi.useFakeTimers();
+    let chunks = 0;
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (_url, init) => {
+      const signal = init!.signal!;
+      const body = new ReadableStream<Uint8Array>({
+        start(controller) {
+          const interval = setInterval(() => {
+            chunks++;
+            controller.enqueue(new Uint8Array([32]));
+          }, 10);
+          signal.addEventListener("abort", () => {
+            clearInterval(interval);
+            controller.error(signal.reason);
+          });
+        },
       });
+      return new Response(body, { headers: { "Content-Type": "application/json" } });
     });
 
     try {
-      const address = server.address() as AddressInfo;
-      await expect(
-        __testables.requestDbsTextOnce(
-          new URL(`http://127.0.0.1:${address.port}/slow`),
-          1_024,
-          100,
-        ),
-      ).rejects.toMatchObject({
+      const result = __testables.requestDbsTextOnce(
+        new URL("https://dbs.test/slow"), 1_024, 100,
+      ).catch((error: unknown) => error);
+      await vi.advanceTimersByTimeAsync(100);
+      expect(chunks).toBeGreaterThan(1);
+      expect(await result).toMatchObject({
         code: "unavailable",
         circuitFailure: true,
+        message: expect.stringContaining("timed out"),
       });
     } finally {
-      await new Promise<void>((resolve, reject) => {
-        server.close((error) => (error ? reject(error) : resolve()));
-      });
+      vi.useRealTimers();
     }
+  });
+
+  it("limits streamed bytes even without content-length and decodes split UTF-8", async () => {
+    const url = new URL("https://dbs.test/chapter");
+    vi.spyOn(globalThis, "fetch").mockImplementation(async () => {
+      const body = new ReadableStream<Uint8Array>({
+        start(controller) {
+          for (const byte of new TextEncoder().encode('"é"')) {
+            controller.enqueue(new Uint8Array([byte]));
+          }
+          controller.close();
+        },
+      });
+      return new Response(body, { headers: { "Content-Type": "application/json" } });
+    });
+    await expect(__testables.requestDbsTextOnce(url, 4)).resolves.toBe('"é"');
+    await expect(__testables.requestDbsTextOnce(url, 3)).rejects.toMatchObject({
+      code: "invalid_response",
+      circuitFailure: false,
+    });
   });
 
   it("does not count request-specific or invalid responses against the circuit", () => {
