@@ -8,7 +8,7 @@ describe("CSP report sanitization", () => {
     expect(
       extractCspViolations({
         "csp-report": {
-          "document-uri": "https://example.com/register?email=private%40example.com",
+          "document-uri": "https://example.com/read?email=private%40example.com",
           "blocked-uri": "https://evil.example/script.js?token=secret#fragment",
           "effective-directive": "script-src-elem",
           disposition: "report"
@@ -16,7 +16,7 @@ describe("CSP report sanitization", () => {
       })
     ).toEqual([
       {
-        documentPath: "https://example.com/register",
+        documentPath: "https://example.com/read",
         blockedTarget: "https://evil.example",
         directive: "script-src-elem",
         disposition: "report"

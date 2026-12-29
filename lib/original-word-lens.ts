@@ -1,7 +1,7 @@
 import { z } from "zod";
 
 import { createAiJsonCompletion } from "@/lib/ai-provider";
-import { getAiModelForTier } from "@/lib/model-tier";
+import { getAiModel } from "@/lib/ai-model";
 
 const interlinearMapRowSchema = z.object({
   position: z.coerce.number().int().nonnegative(),
@@ -58,7 +58,7 @@ async function callRows<S extends z.ZodTypeAny>(input: {
   model?: string;
 }) {
   const response = await createAiJsonCompletion({
-    model: input.model ?? getAiModelForTier("ANONYMOUS"),
+    model: input.model ?? getAiModel(),
     schema: rowEnvelopeSchema,
     messages: [
       { role: "system", content: input.systemPrompt },

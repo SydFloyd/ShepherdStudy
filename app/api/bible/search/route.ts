@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
 
-import { consumeDbsReadRateLimit } from "@/lib/auth-rate-limit";
+import { consumeDbsReadRateLimit } from "@/lib/scripture-rate-limit";
 import { isDbsTranslation } from "@/lib/bible";
 import { searchBible } from "@/lib/bible-search";
 import { bibleSearchInputSchema, parseBibleSearchQuery } from "@/lib/bible-search-query";

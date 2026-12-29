@@ -6,12 +6,8 @@ export function isMetricsRequestAuthorized(request: Request) {
     return false;
   }
 
-  const header = request.headers.get("x-admin-key")?.trim();
-  const candidates = [header, getBearerToken(request)].filter(
-    (value): value is string => Boolean(value)
-  );
-
-  return candidates.some((candidate) => safeEqualSecret(candidate, expected));
+  const candidate = getBearerToken(request);
+  return Boolean(candidate && safeEqualSecret(candidate, expected));
 }
 
 export const PRIVATE_RESPONSE_HEADERS = {

@@ -1,6 +1,5 @@
 "use client";
 
-import { SessionProvider } from "next-auth/react";
 import { ReactNode } from "react";
 
 import { QuickJumpPalette } from "@/components/quick-jump-palette";
@@ -12,10 +11,8 @@ type Props = {
 
 export function Providers({ children }: Props) {
   return (
-    <SessionProvider>
-      <ReadingPreferencesProvider>
-        <QuickJumpPalette>{children}</QuickJumpPalette>
-      </ReadingPreferencesProvider>
-    </SessionProvider>
+    <ReadingPreferencesProvider>
+      <QuickJumpPalette>{children}</QuickJumpPalette>
+    </ReadingPreferencesProvider>
   );
 }

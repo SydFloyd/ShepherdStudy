@@ -9,7 +9,7 @@ import {
   isDbsTranslation,
   resolveBibleBookCandidates
 } from "@/lib/bible";
-import { consumeDbsReadRateLimit } from "@/lib/auth-rate-limit";
+import { consumeDbsReadRateLimit } from "@/lib/scripture-rate-limit";
 import { getChapterFromBible } from "@/lib/bible-provider";
 import { getBibleBook } from "@/lib/bible-books";
 import { EsvDisplayBudget, toEsvDisplaySelection } from "@/lib/esv-compliance";

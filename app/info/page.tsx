@@ -8,6 +8,10 @@ export default function InfoPage() {
       <article className="card infoHeroCard">
         <h1>ShepherdStudy</h1>
         <p>
+          All the tools on shepstudy.org are free to use. You can open a Bible,
+          compare translations, and ask questions without creating an account.
+        </p>
+        <p>
           Our mission is to make faithful, accessible, and meaningful study of
           God&apos;s Word available to anyone by combining trustworthy Scripture
           data with thoughtful AI assistance. ShepherdStudy keeps a small local
@@ -20,7 +24,7 @@ export default function InfoPage() {
       <article className="card">
         <h2>Privacy-First AI Assistance</h2>
         <p>
-          Scripture is primary; AI offers fallible study suggestions that should
+          Scripture is primary. AI offers fallible study suggestions that should
           be weighed against the biblical text with prayer and the help of your
           local church. It never replaces Scripture, pastors, or Christian
           community.
@@ -29,17 +33,16 @@ export default function InfoPage() {
           ShepherdStudy supports self-hosted inference and AI services with
           zero-data-retention and no-training policies. Its OpenRouter ZDR mode
           requires privacy-eligible endpoints and fails if none are available.
-          Other services depend on verified provider agreements and settings;
-          self-hosted servers require appropriate logging and retention controls.
+          Other services depend on verified provider agreements and settings.
+          Self-hosted servers require appropriate logging and retention controls.
           Legacy configurations do not automatically provide zero data retention.
         </p>
         <p>
-          AI requests do not attach your account identity. Memorization
-          suggestions use saved passage references, while written recall answers
-          are scored without being sent to AI providers. Study prompts and
-          relevant conversation context are sent for inference, so include only
-          what you wish to share. See our <Link href="/privacy">privacy policy</Link>
-          {" "}for details about saved history and third-party services.
+          Study sends your question, selected references, and relevant conversation
+          context to the AI service. ShepherdStudy keeps the conversation in the
+          open page and clears it when you start a new study or reload.
+          See our <Link href="/privacy">privacy policy</Link> for details about
+          browser storage and third-party services.
         </p>
       </article>
 
@@ -47,7 +50,7 @@ export default function InfoPage() {
         <h2>Contact Us</h2>
         <p>
           We would love to hear your feedback. Please contact us at{" "}
-          <a href="mailto:contact@shepstudy.com">contact@shepstudy.com</a>.
+          <a href="mailto:contact@shepstudy.org">contact@shepstudy.org</a>.
         </p>
       </article>
 
@@ -68,8 +71,7 @@ export default function InfoPage() {
           translators, ministries, publishers, and supporters whose faithful
           work helps make these editions available around the world. Most DBS
           editions in ShepherdStudy are retrieved from their service only when
-          needed and cached carefully; the full DBS library is not copied into
-          our database.
+          needed and cached for later requests.
         </p>
         <p>
           Copyright and edition details are shown with Scripture text when they
@@ -164,16 +166,6 @@ export default function InfoPage() {
               admonishing one another.&rdquo; &mdash; Colossians 3:16
             </span>
           </li>
-          <li>
-            <strong>Help maintain ShepherdStudy.</strong> If this tool has
-            served you and you would like to help cover the cost of keeping it
-            available, you can make an optional{" "}
-            <Link href="/donate">contribution toward its maintenance</Link>.
-            <span className="infoSupportVerse">
-              Give as you have decided in your heart, not reluctantly or under
-              compulsion. &mdash; 2 Corinthians 9:7
-            </span>
-          </li>
         </ul>
       </article>
 
@@ -228,13 +220,6 @@ export default function InfoPage() {
         <p>
           Analyze one verse at a time in original language with AI-assisted
           word-by-word transliteration, translation, and morphology support.
-        </p>
-        <h3>
-          <Link href="/memorize">Memorize</Link>
-        </h3>
-        <p>
-          Save a verse, contiguous passage, or whole chapter; practice recall
-          with word-level feedback; and test both the text and its address.
         </p>
       </article>
     </section>

@@ -9,6 +9,7 @@ import { Providers } from "@/components/providers";
 import "./globals.css";
 
 export const metadata: Metadata = {
+  metadataBase: new URL("https://shepstudy.org"),
   title: "ShepherdStudy",
   description: "Scripture-first Bible study with multi-translation search, parallel comparison, original-language interlinear, lexicon, and Knowledge Tree.",
   icons: {

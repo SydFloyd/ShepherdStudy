@@ -11,7 +11,7 @@ import {
   BibleProviderError,
   bibleProviderErrorResponse
 } from "@/lib/bible-provider-error";
-import { consumeDbsReadRateLimit } from "@/lib/auth-rate-limit";
+import { consumeDbsReadRateLimit } from "@/lib/scripture-rate-limit";
 import { getRequestMeta, logEvent } from "@/lib/logger";
 import { getRequestId } from "@/lib/request-context";
 import { readJsonBody, requestBodyErrorResponse } from "@/lib/request-body";

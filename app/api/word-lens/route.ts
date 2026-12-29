@@ -1,8 +1,6 @@
 import { NextResponse } from "next/server";
-import { getServerSession } from "next-auth";
 import { z } from "zod";
 
-import { authOptions } from "@/lib/auth";
 import {
   BibleSourceInfo,
   bibleTranslationIdSchema,
@@ -13,7 +11,7 @@ import {
   bibleProviderErrorResponse
 } from "@/lib/bible-provider-error";
 import { getRequestMeta, logEvent } from "@/lib/logger";
-import { getAiModelForTier } from "@/lib/model-tier";
+import { getAiModel } from "@/lib/ai-model";
 import { generateWordLensAnalysis, type WordLensAnalysisRow } from "@/lib/original-word-lens";
 import { prisma } from "@/lib/prisma";
 import { consumeQuota } from "@/lib/quota";
@@ -41,7 +39,6 @@ import {
   resolveWordLensContext,
   type WordLensResolvedContext
 } from "@/lib/word-lens-data";
-import { resolveActiveUserId } from "@/lib/session-user";
 import { trackUsageSuccess } from "@/lib/usage-tracking";
 
 const inputSchema = z.object({
@@ -143,22 +140,15 @@ async function loadLexicon(context: WordLensResolvedContext): Promise<StrongLexi
   }
 }
 
-async function lexicalResponse(input: z.infer<typeof inputSchema>, userId: string | null) {
-  const models = new Set([getAiModelForTier("ANONYMOUS")]);
-  if (userId) {
-    const user = await prisma.user.findUnique({ where: { id: userId }, select: { accountTier: true } });
-    models.add(getAiModelForTier(user?.accountTier === "PAID" ? "PAID" : "FREE"));
-  }
+async function lexicalResponse(input: z.infer<typeof inputSchema>) {
+  const model = getAiModel();
   const promptVersion = getWordLensPromptVersion();
   const coordinates = getWordLensCacheCoordinates(input);
   async function readAligned(coordinates: NonNullable<ReturnType<typeof getWordLensCacheCoordinates>>) {
-    for (const model of models) {
-      const cached = await readWordLensCache<WordLensPayload>({
-        cacheKey: buildWordLensCacheKey({ kind: "full", ...coordinates, model, promptVersion })
-      });
-      if (cached?.rows.some((row) => row.glossSource === "ai_aligned")) return cached;
-    }
-    return null;
+    const cached = await readWordLensCache<WordLensPayload>({
+      cacheKey: buildWordLensCacheKey({ kind: "full", ...coordinates, model, promptVersion })
+    });
+    return cached?.rows.some((row) => row.glossSource === "ai_aligned") ? cached : null;
   }
   const cached = coordinates ? await readAligned(coordinates) : null;
   if (cached) return NextResponse.json({ ...await hydrateCachedPayload(cached, input), mode: "ai", cached: true });
@@ -184,13 +174,10 @@ export async function POST(req: Request) {
 
   try {
     const input = inputSchema.parse(await readJsonBody(req));
-    const session = await getServerSession(authOptions);
-    const userId = await resolveActiveUserId(session?.user?.id);
-    if (input.mode === "lexical") return await lexicalResponse(input, userId);
+    if (input.mode === "lexical") return await lexicalResponse(input);
 
     const quotaDecision = await consumeQuota({
       request: req,
-      userId,
       feature: "INTERLINEAR"
     });
     if (!quotaDecision.allowed) {
@@ -209,7 +196,7 @@ export async function POST(req: Request) {
       );
     }
 
-    const model = getAiModelForTier(quotaDecision.tier);
+    const model = getAiModel();
     const promptVersion = getWordLensPromptVersion();
     const requestCacheCoordinates = getWordLensCacheCoordinates(input);
     const requestCacheKey = requestCacheCoordinates
@@ -236,7 +223,6 @@ export async function POST(req: Request) {
         pagePath: "/word-lens",
         apiRoute: "/api/word-lens",
         action: "analyze",
-        userId,
         requestId
       });
       return NextResponse.json({
@@ -291,7 +277,6 @@ export async function POST(req: Request) {
           pagePath: "/word-lens",
           apiRoute: "/api/word-lens",
           action: "analyze",
-          userId,
           requestId
         });
         return NextResponse.json({
@@ -447,7 +432,6 @@ export async function POST(req: Request) {
       pagePath: "/word-lens",
       apiRoute: "/api/word-lens",
       action: "analyze",
-      userId,
       requestId
     });
 

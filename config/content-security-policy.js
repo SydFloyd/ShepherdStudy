@@ -24,7 +24,6 @@ function directive(name, values) {
 }
 
 function buildContentSecurityPolicy() {
-  const turnstileOrigin = "https://challenges.cloudflare.com";
   const analyticsOrigin = httpOrigin(
     process.env.NEXT_PUBLIC_ANALYTICS_SCRIPT_SRC
   );
@@ -39,7 +38,6 @@ function buildContentSecurityPolicy() {
       "'self'",
       "'unsafe-inline'",
       ...(isDevelopment ? ["'unsafe-eval'"] : []),
-      turnstileOrigin,
       analyticsOrigin
     ]),
     directive("style-src", ["'self'", "'unsafe-inline'"]),
@@ -48,11 +46,10 @@ function buildContentSecurityPolicy() {
     directive("connect-src", [
       "'self'",
       ...(isDevelopment ? ["ws:", "http:"] : []),
-      turnstileOrigin,
       analyticsOrigin,
       sentryOrigin
     ]),
-    directive("frame-src", [turnstileOrigin]),
+    directive("frame-src", ["'none'"]),
     directive("worker-src", ["'self'", "blob:"]),
     directive("manifest-src", ["'self'"]),
     directive("object-src", ["'none'"]),

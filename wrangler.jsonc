@@ -17,7 +17,7 @@
       "name": "shepherd-study",
       "workers_dev": true,
       "triggers": { "crons": ["17 3 * * *"] },
-      "routes": [{ "pattern": "shepstudy.com", "custom_domain": true }]
+      "routes": [{ "pattern": "shepstudy.org", "custom_domain": true }]
     }
   }
 }

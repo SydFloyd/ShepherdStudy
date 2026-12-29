@@ -1,9 +1,8 @@
-import { createHash } from "node:crypto";
-
 import { UsageFeature } from "@prisma/client";
 
 import { logEvent } from "@/lib/logger";
 import { prisma } from "@/lib/prisma";
+import { getPseudonymousRequestActor } from "@/lib/request-actor";
 
 const SOURCE_ROUTE_HEADER = "x-source-route";
 const MAX_SOURCE_LENGTH = 256;
@@ -23,7 +22,7 @@ function normalizePath(value: string | null) {
   if (!trimmed.startsWith("/")) {
     return null;
   }
-  return truncateSource(trimmed);
+  return truncateSource(trimmed.split(/[?#]/, 1)[0]);
 }
 
 function getSourceMeta(request: Request) {
@@ -58,32 +57,15 @@ function getSourceMeta(request: Request) {
   }
 }
 
-function getAnonId(request: Request) {
-  const forwardedFor = request.headers.get("x-forwarded-for");
-  const firstIp = forwardedFor?.split(",")[0]?.trim() ?? "";
-  const userAgent = request.headers.get("user-agent")?.trim() ?? "";
-  if (!firstIp && !userAgent) {
-    return null;
-  }
-
-  const digest = createHash("sha256")
-    .update(`${firstIp}|${userAgent}`)
-    .digest("hex");
-
-  return digest.slice(0, 32);
-}
-
 export async function trackUsageSuccess(input: {
   request: Request;
   feature: UsageFeature;
   pagePath: string;
   apiRoute: string;
   action: string;
-  userId?: string | null;
   requestId?: string;
 }) {
   const source = getSourceMeta(input.request);
-  const anonId = input.userId ? null : getAnonId(input.request);
 
   try {
     await prisma.usageEvent.create({
@@ -94,8 +76,8 @@ export async function trackUsageSuccess(input: {
         action: input.action,
         sourcePath: source.sourcePath,
         sourceHost: source.sourceHost,
-        userId: input.userId ?? null,
-        anonId
+        userId: null,
+        anonId: getPseudonymousRequestActor(input.request.headers)
       }
     });
   } catch (error) {

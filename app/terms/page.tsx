@@ -2,7 +2,7 @@ export default function TermsPage() {
   return (
     <section className="card legalPage">
       <h1>Terms of Service</h1>
-      <p className="muted">Last updated: August 5, 2026</p>
+      <p className="muted">Updated December 29, 2026</p>
 
       <h2>Service Scope</h2>
       <p>
@@ -10,10 +10,10 @@ export default function TermsPage() {
         devotional use. It is not legal, medical, financial, or pastoral authority.
       </p>
 
-      <h2>Account Responsibility</h2>
       <p>
-        You are responsible for maintaining account security and for activity under
-        your account.
+        All tools on shepstudy.org are open to everyone without an account or
+        payment. Usage limits help keep the site available to other readers.
+        Study conversations are temporary and clear when you reload the page.
       </p>
 
       <h2>Acceptable Use</h2>
@@ -41,11 +41,10 @@ export default function TermsPage() {
         guarantee of uninterrupted availability.
       </p>
 
-      <h2>Optional Contributions</h2>
+      <h2>Contact</h2>
       <p>
-        Voluntary contributions are processed by Stripe. They do not purchase
-        features, ESV access, support priority, or service guarantees. All
-        ShepherdStudy features are offered without charge.
+        Send questions about these terms to{" "}
+        <a href="mailto:contact@shepstudy.org">contact@shepstudy.org</a>.
       </p>
     </section>
   );

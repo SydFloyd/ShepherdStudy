@@ -74,8 +74,6 @@ export function toDbsTranslationId(bibleId: string): string {
   return `${DBS_TRANSLATION_PREFIX}${bibleId}`;
 }
 
-export type MemorizationTranslationId = BibleTranslationId;
-
 export type BibleTextDirection = "ltr" | "rtl";
 export type BibleProvider = "local" | "dbs" | "esv";
 
@@ -221,12 +219,6 @@ export function toBibleSourceInfo(version: BibleVersion): BibleSourceInfo {
     year: version.year,
     copyright: version.copyright
   };
-}
-
-export function isMemorizationTranslation(
-  value: string
-): value is MemorizationTranslationId {
-  return bibleTranslationIdSchema.safeParse(value).success;
 }
 
 export function getTranslationLabel(translation: string): string {

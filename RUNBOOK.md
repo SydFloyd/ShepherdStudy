@@ -3,43 +3,30 @@
 ## Purpose
 Quick operational reference for local development, deploys, and production checks.
 
-## Required Environment Variables
-- `DATABASE_URL`
-- `NEXTAUTH_SECRET`
-- `NEXTAUTH_URL`
-- `AI_PROVIDER`, `AI_BASE_URL`, `AI_MODEL`, `AI_ZDR_REQUIRED` (see README privacy-first examples)
-- `AI_API_KEY` (optional for local inference)
-- Legacy `OPENAI_*` is supported only when all `AI_*` settings are absent
-- `STUDY_DAILY_LIMIT`
-- `INTERLINEAR_DAILY_LIMIT`
-- `STUDY_BURST_PER_MINUTE`
-- `INTERLINEAR_BURST_PER_MINUTE`
-- `NEXT_PUBLIC_STUDY_HISTORY_RECENT_TURNS`
-- `WORD_LENS_CACHE_TTL_HOURS`
-- `ADMIN_METRICS_KEY`
-- `TURNSTILE_SECRET`
-- `TURNSTILE_HOSTNAMES`
-- `CRON_SECRET` (at least 16 random characters)
+## Configuration
 
-Optional/observability:
-- `SENTRY_DSN`
-- `NEXT_PUBLIC_SENTRY_DSN`
-- `SENTRY_ORG`
-- `SENTRY_PROJECT`
-- `SENTRY_TRACES_SAMPLE_RATE`
-- `NEXT_PUBLIC_SENTRY_TRACES_SAMPLE_RATE`
-- `NEXT_PUBLIC_ANALYTICS_SCRIPT_SRC`
-- `NEXT_PUBLIC_ANALYTICS_DOMAIN`
-- `RATE_LIMIT_SECRET` (falls back to `QUOTA_ACTOR_SECRET`/`NEXTAUTH_SECRET`)
-- Authentication rate-limit overrides documented in `.env.example`
-
-Database admin/migrations:
-- `DIRECT_URL`
+- The Worker uses `DATABASE_URL` for Neon. Keep `DIRECT_URL` for separate
+  database administration.
+- Configure a stable `RATE_LIMIT_SECRET` for pseudonymous IP identifiers.
+  `QUOTA_ACTOR_SECRET` is the fallback key.
+- For Study and AI Interlinear, see the [inference settings](README.md#privacy-first-ai-configuration).
+  The same model serves every visitor.
+- Public daily and burst allowances use the [anonymous limits](README.md#public-usage-limits).
+  DBS uses `DBS_READS_PER_10_MINUTES` and `DBS_GLOBAL_READS_PER_10_MINUTES`.
+- `ESV_API_KEY` enables Crossway access. `ESV_REQUESTS_PER_MINUTE`,
+  `ESV_REQUESTS_PER_HOUR`, and `ESV_REQUESTS_PER_DAY` can lower shared ceilings.
+- `WORD_LENS_CACHE_TTL_HOURS` defaults to 168. `NEXT_PUBLIC_STUDY_HISTORY_RECENT_TURNS`
+  controls in-page conversation context.
+- Set separate `ADMIN_METRICS_KEY` and `CRON_SECRET` bindings of at least 16
+  random characters each. The corresponding endpoints reject requests when
+  their keys are missing.
+- `SENTRY_DSN` enables error reporting. Optional browser analytics requires
+  `NEXT_PUBLIC_ANALYTICS_SCRIPT_SRC` and `NEXT_PUBLIC_ANALYTICS_DOMAIN`.
 
 ## Local Commands
 - Install deps: `npm install`
 - Start dev server: `npm run dev`
-- Build check: `npm run build`
+- Worker build check: `npm run build:vinext`
 - Unit + integration tests: `npm test`
 - E2E tests: `npm run test:e2e`
 - Import lexicon dictionaries: `npm run import:lexicon`
@@ -53,38 +40,23 @@ Database admin/migrations:
   - `npm run db:rbac:defaults`
   - `npm run db:rbac:check`
 
-## Deploy Flow
-1. Merge/push to `main`.
-2. Confirm Vercel deployment succeeds.
-3. Run production smoke checks:
-   - Register + login.
-   - Study (prompt-only, verse-only, prompt+verse).
-   - Recommendation preview and continue flow.
-   - Interlinear load and version switching.
-4. Check logs/monitoring:
-   - Vercel runtime logs.
-   - Sentry issues.
-   - Retention metrics endpoint (admin key required):
-     - `GET /api/metrics/retention` with header `x-admin-key`.
-   - Usage metrics endpoint (admin key required):
-     - `GET /api/metrics/usage` with header `x-admin-key`.
-   - CSP report-only violations (`csp.violation`) and daily cleanup results
-     (`maintenance.cleanup_ok`).
+## Worker checks
 
-## Critical Endpoints
-- Health: `GET /api/health`
-- Study: `POST /api/study`
-- Interlinear: `POST /api/word-lens`
-- Passage preview: `POST /api/passage-preview`
-- Retention metrics: `GET /api/metrics/retention`
-- Usage metrics: `GET /api/metrics/usage`
-- CSP reports: `POST /api/csp-report`
-- Scheduled cleanup: `GET /api/maintenance/cleanup` (Vercel cron bearer only)
+1. Follow the [launch checklist](LAUNCH_GUIDE.md) for `shepstudy.org`.
+2. Check `GET /api/health`. A database failure returns HTTP 503.
+3. Review Worker logs for `csp.violation` and `maintenance.cleanup_ok`.
+   The scheduled Worker calls `GET /api/maintenance/cleanup` at 03:17 UTC
+   with `CRON_SECRET` as its bearer token. It deletes expired rows from
+   `WordLensCache`, `EsvVerseCache`, and `RateLimitBucket`.
+4. Use `GET /api/metrics/usage` with `ADMIN_METRICS_KEY` as the bearer token.
+   The summary counts anonymous events overall, in the last 24 hours, and
+   in the last seven days. Feature and action counts cover the last seven days.
+5. For HTTP 429 responses, check `Retry-After`. Readers on the same public IP
+   share quotas. Compare provider limits separately from the Study and AI
+   Interlinear allowances.
 
-## Known Constraints
-- Anonymous users are quota-limited by actor key derived from IP + user agent.
-- Failed logins and completed Turnstile registration attempts are limited by
-  expiring, pseudonymous PostgreSQL buckets shared across app instances.
-- Favicon/icon caching can be sticky in browsers; use hard refresh after brand updates.
-- Interlinear uses one-verse focus; multi-verse input defaults to first verse.
-- Interlinear deterministic fallback now depends on `BibleLexicon` data (`npm run import:lexicon`).
+## Reader behavior
+
+- A Study follow-up includes context from the open page. Reloading clears it.
+- Interlinear focuses on the first verse of a multi-verse selection.
+- Lexical fallback uses `BibleLexicon` data from `npm run import:lexicon`.

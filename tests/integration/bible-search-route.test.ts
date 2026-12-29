@@ -6,7 +6,7 @@ const mocks = vi.hoisted(() => ({ raw: vi.fn(), resolve: vi.fn(), limit: vi.fn()
 vi.mock("@/lib/prisma", () => ({ prisma: { $queryRaw: mocks.raw, bibleVerse: { count: mocks.count, findMany: mocks.verses },
   bibleWord: { findMany: mocks.words }, bibleLexicon: { findUnique: mocks.lexicon } } }));
 vi.mock("@/lib/bible-provider", () => ({ resolvePassageFromBible: mocks.resolve }));
-vi.mock("@/lib/auth-rate-limit", () => ({ consumeDbsReadRateLimit: mocks.limit }));
+vi.mock("@/lib/scripture-rate-limit", () => ({ consumeDbsReadRateLimit: mocks.limit }));
 
 import { GET, POST } from "@/app/api/bible/search/route";
 import { BibleProviderError } from "@/lib/bible-provider-error";

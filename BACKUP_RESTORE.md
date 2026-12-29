@@ -14,12 +14,11 @@ This runbook covers the minimum operational routine for Neon-backed production.
 2. Restore latest logical dump into that branch:
    - `pg_restore --clean --if-exists --no-owner --no-privileges --dbname "$DIRECT_URL_TEMP" backups/<file>.dump`
 3. Run validation queries:
-   - `SELECT COUNT(*) FROM "User";`
-   - `SELECT COUNT(*) FROM "StudyThread";`
+   - `SELECT COUNT(*) FROM "BibleLexicon";`
    - `SELECT COUNT(*) FROM "BibleVerse";`
 4. Run app smoke checks against temp branch:
    - `/api/health` returns `ok: true`
-   - `/study` can load and persist a test turn.
+   - `/study` streams an answer and accepts a follow-up on the same page.
 5. Record drill date, duration, and issues in ops notes.
 
 ## Incident Restore Procedure

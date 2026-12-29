@@ -9,7 +9,7 @@ vi.mock("vinext/server/fetch-handler", () => ({ default: { fetch: dispatch } }))
 
 const env = { ASSETS: { fetch: vi.fn() } };
 const ctx = { waitUntil: vi.fn() };
-const request = (path: string) => new Request(new URL(path, "https://shepstudy.com"));
+const request = (path: string) => new Request(new URL(path, "https://shepstudy.org"));
 
 function attachClient() {
   const disconnect = vi.fn(async () => {});
@@ -22,9 +22,9 @@ describe("Cloudflare Worker", () => {
     const blocked = await worker.fetch(request("/_shepherd-data/semantic/neighbors.bin"), env, ctx);
     expect(blocked.status).toBe(404);
     expect(blocked.headers.get("x-frame-options")).toBe("DENY");
-    const redirect = await worker.fetch(request("https://www.shepstudy.com/explore?q=test"), env, ctx);
+    const redirect = await worker.fetch(request("https://www.shepstudy.org/explore?q=test"), env, ctx);
     expect(redirect.status).toBe(308);
-    expect(redirect.headers.get("location")).toBe("https://shepstudy.com/explore?q=test");
+    expect(redirect.headers.get("location")).toBe("https://shepstudy.org/explore?q=test");
     expect(dispatch).not.toHaveBeenCalled();
     expect(env.ASSETS.fetch).not.toHaveBeenCalled();
   });
@@ -44,8 +44,8 @@ describe("Cloudflare Worker", () => {
     expect(databaseRequest.getStore()).toBeUndefined();
 
     dispatch.mockResolvedValueOnce(new Response(null));
-    const admin = await worker.fetch(request("/admin"), env, ctx);
-    expect(admin.headers.get("cache-control")).toBe("no-store");
+    const api = await worker.fetch(request("/api/bible/search"), env, ctx);
+    expect(api.headers.get("cache-control")).toBe("no-store");
   });
 
   it("skips unconfigured cleanup and drains scheduled responses before returning", async () => {
@@ -53,7 +53,7 @@ describe("Cloudflare Worker", () => {
     expect(dispatch).not.toHaveBeenCalled();
     let disconnect: ReturnType<typeof attachClient> | undefined;
     dispatch.mockImplementationOnce(async (req: Request) => {
-      expect(new URL(req.url).pathname).toBe("/api/maintenance/cleanup");
+      expect(req.url).toBe("https://shepstudy.org/api/maintenance/cleanup");
       expect(req.headers.get("authorization")).toBe("Bearer test-only");
       disconnect = attachClient();
       return Response.json({ ok: true });

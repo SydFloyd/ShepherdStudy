@@ -26,8 +26,7 @@ function getHeader(headers: RequestHeaderSource, name: string) {
 export function pseudonymousDigest(value: string) {
   const secret =
     process.env.RATE_LIMIT_SECRET?.trim() ||
-    process.env.QUOTA_ACTOR_SECRET?.trim() ||
-    process.env.NEXTAUTH_SECRET?.trim();
+    process.env.QUOTA_ACTOR_SECRET?.trim();
   const digest = secret
     ? createHmac("sha256", secret).update(value).digest("hex")
     : createHash("sha256").update(value).digest("hex");
@@ -81,13 +80,6 @@ function clientIp(headers: RequestHeaderSource) {
   );
 }
 
-export function getPseudonymousRequestActor(
-  headers: RequestHeaderSource,
-  options: { includeUserAgent?: boolean } = {}
-) {
-  const firstIp = clientIp(headers);
-  const material = options.includeUserAgent
-    ? `${firstIp}|${getHeader(headers, "user-agent") ?? "unknown"}`
-    : firstIp;
-  return pseudonymousDigest(material);
+export function getPseudonymousRequestActor(headers: RequestHeaderSource) {
+  return pseudonymousDigest(clientIp(headers));
 }

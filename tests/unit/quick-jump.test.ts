@@ -84,8 +84,16 @@ describe("private recent jumps", () => {
     expect(loadRecentJumps(localStorageFixture(raw))).toEqual([]);
   });
 
+  it("opens Study without retaining the question in recent jumps", () => {
+    const storage = localStorageFixture();
+    const study = buildQuickJumpActions("a private question").find((action) => action.id === "study")!;
+    rememberJump(study, storage);
+    expect(loadRecentJumps(storage)).toEqual([]);
+    expect(storage.getItem(RECENT_JUMPS_KEY)).not.toContain("private");
+  });
+
   it("rejects script URLs, external destinations, and unrelated paths from storage", () => {
-    const storage = localStorageFixture(JSON.stringify(["javascript:alert(1)", "//evil.test/read", "/\\evil.test/read", "/api/study", "/read/../login", "https://evil.test/read", "/%2f/evil.test"].map((href) => ({ href, label: "Unsafe" }))));
+    const storage = localStorageFixture(JSON.stringify(["javascript:alert(1)", "//evil.test/read", "/\\evil.test/read", "/api/study", "/read/../unrelated", "https://evil.test/read", "/%2f/evil.test"].map((href) => ({ href, label: "Unsafe" }))));
     expect(loadRecentJumps(storage)).toEqual([]);
   });
 

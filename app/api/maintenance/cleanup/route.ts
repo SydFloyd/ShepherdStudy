@@ -33,29 +33,18 @@ export async function GET(request: Request) {
 
   try {
     const now = new Date();
-    const [cache, esvCache, rateLimits, accountTokens] = await prisma.$transaction([
+    const [cache, esvCache, rateLimits] = await prisma.$transaction([
       prisma.wordLensCache.deleteMany({ where: { expiresAt: { lt: now } } }),
       prisma.esvVerseCache.deleteMany({ where: { expiresAt: { lt: now } } }),
-      prisma.rateLimitBucket.deleteMany({ where: { expiresAt: { lt: now } } }),
-      prisma.accountToken.deleteMany({ where: { expiresAt: { lt: now } } })
+      prisma.rateLimitBucket.deleteMany({ where: { expiresAt: { lt: now } } })
     ]);
-    logEvent("info", "maintenance.cleanup_ok", {
-      ...requestMeta,
+    const counts = {
       expiredWordLensCacheRows: cache.count,
       expiredEsvCacheRows: esvCache.count,
-      expiredRateLimitBuckets: rateLimits.count,
-      expiredAccountTokens: accountTokens.count
-    });
-    return Response.json(
-      {
-        ok: true,
-        expiredWordLensCacheRows: cache.count,
-        expiredEsvCacheRows: esvCache.count,
-        expiredRateLimitBuckets: rateLimits.count,
-        expiredAccountTokens: accountTokens.count
-      },
-      { headers: PRIVATE_HEADERS }
-    );
+      expiredRateLimitBuckets: rateLimits.count
+    };
+    logEvent("info", "maintenance.cleanup_ok", { ...requestMeta, ...counts });
+    return Response.json({ ok: true, ...counts }, { headers: PRIVATE_HEADERS });
   } catch (error) {
     captureServerException(error, {
       route: "/api/maintenance/cleanup",

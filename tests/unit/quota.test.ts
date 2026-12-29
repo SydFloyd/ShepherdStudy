@@ -1,14 +1,6 @@
 import { __testables } from "@/lib/quota";
 
 describe("quota helpers", () => {
-  it("builds user actor key when userId exists", () => {
-    const request = new Request("http://localhost:3000", {
-      headers: { "x-forwarded-for": "1.2.3.4", "user-agent": "agent" }
-    });
-    const key = __testables.getActorKey({ userId: "abc123", request });
-    expect(key).toBe("user:abc123");
-  });
-
   it("builds a stable pseudonymous actor key without retaining IP or user agent", () => {
     const request = new Request("http://localhost:3000", {
       headers: {
@@ -16,10 +8,18 @@ describe("quota helpers", () => {
         "user-agent": "Mozilla/TestAgent/VeryLongStringThatWillBeTrimmedAt48Characters"
       }
     });
-    const key = __testables.getActorKey({ request });
+    const key = __testables.getActorKey(request);
     expect(key).toMatch(/^anon:[a-f0-9]{32}$/);
     expect(key).not.toContain("10.0.0.1");
     expect(key).not.toContain("Mozilla");
+    const changedAgent = new Request(request, {
+      headers: { "x-forwarded-for": "10.0.0.1", "user-agent": "another browser" }
+    });
+    expect(__testables.getActorKey(changedAgent)).toBe(key);
+    const otherIp = new Request(request, {
+      headers: { "x-forwarded-for": "10.0.0.2" }
+    });
+    expect(__testables.getActorKey(otherIp)).not.toBe(key);
   });
 
   it("falls back for invalid limits and clamps extreme limits", () => {
@@ -28,19 +28,9 @@ describe("quota helpers", () => {
     expect(__testables.readPositiveInteger("500", 40, 100)).toBe(100);
   });
 
-  it("assigns smaller anonymous limits and very high paid limits", () => {
-    expect(__testables.getQuotaPolicy("ANONYMOUS", "STUDY")).toEqual({
-      daily: 5,
-      burst: 3
-    });
-    expect(__testables.getQuotaPolicy("FREE", "STUDY")).toEqual({
-      daily: 40,
-      burst: 8
-    });
-    expect(__testables.getQuotaPolicy("PAID", "STUDY")).toEqual({
-      daily: 2000,
-      burst: 30
-    });
+  it("uses the public limits for each feature", () => {
+    expect(__testables.getQuotaPolicy("STUDY")).toEqual({ daily: 5, burst: 3 });
+    expect(__testables.getQuotaPolicy("INTERLINEAR")).toEqual({ daily: 20, burst: 8 });
   });
 
   it("calculates UTC day boundaries", () => {

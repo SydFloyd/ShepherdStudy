@@ -28,16 +28,3 @@ export type PendingStudyTurn = {
   isStreaming: boolean;
   relatedNeighborhoods?: StudyResponsePayload["relatedNeighborhoods"];
 };
-
-export type StudyThreadSummary = {
-  id: string;
-  title: string;
-  translation: string | null;
-  archivedAt: string | null;
-  updatedAt: string;
-};
-
-export type StudyThreadDetail = {
-  thread: StudyThreadSummary;
-  turns: StudyTurn[];
-};

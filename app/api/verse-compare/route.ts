@@ -15,7 +15,7 @@ import {
   bibleProviderErrorResponse,
   getBibleProviderPublicError
 } from "@/lib/bible-provider-error";
-import { consumeDbsReadRateLimit } from "@/lib/auth-rate-limit";
+import { consumeDbsReadRateLimit } from "@/lib/scripture-rate-limit";
 import {
   EsvDisplayBudget,
   toEsvDisplaySelection

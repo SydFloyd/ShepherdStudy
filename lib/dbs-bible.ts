@@ -32,7 +32,7 @@ const DBS_MAX_VERSE_TEXT_LENGTH = 10_000;
 const DBS_MAX_NORMALIZED_VERSE_TEXT_LENGTH = 10_000;
 const DBS_MAX_CHAPTER_TEXT_LENGTH = 100_000;
 const DBS_USER_AGENT =
-  "ShepherdStudy/1.0 (Scripture access; +https://shepstudy.com/info; contact@shepstudy.com)";
+  "ShepherdStudy/1.0 (Scripture access; +https://shepstudy.org/info; contact@shepstudy.org)";
 
 const textEditionSchema = z
   .object({

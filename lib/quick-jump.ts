@@ -54,9 +54,9 @@ function sanitizeRecentJumps(value: unknown): QuickJumpAction[] {
   for (const item of value) {
     if (!item || typeof item !== "object" || typeof item.label !== "string" || !item.label.trim() || item.label.length > 240 ||
       typeof item.href !== "string" || item.href.length > 1200 || /[\\\p{Cc}]/u.test(item.href)) continue;
-    // Persisted JSON is untrusted. Only internal study destinations can be replayed.
+    // Persisted JSON is untrusted. Keep Study questions out of recent jumps.
     const path = item.href.split(/[?#]/)[0];
-    if (!/^\/(?:read|search|explore|compare|word-lens|word-analytics|study|passage\/[a-z0-9-]+\/\d+)$/.test(path) || seen.has(item.href)) continue;
+    if (!/^\/(?:read|search|explore|compare|word-lens|word-analytics|passage\/[a-z0-9-]+\/\d+)$/.test(path) || seen.has(item.href)) continue;
     seen.add(item.href);
     result.push({ id: `recent-${result.length}`, label: item.label, href: item.href });
     if (result.length === 5) break;

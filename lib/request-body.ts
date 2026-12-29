@@ -3,17 +3,16 @@ const DEFAULT_MAX_BODY_BYTES = 256 * 1024;
 type RequestBodyErrorCode =
   | "body_too_large"
   | "invalid_content_length"
-  | "invalid_json"
-  | "invalid_form_encoding";
+  | "invalid_json";
 
 export class RequestBodyError extends Error {
   readonly code: RequestBodyErrorCode;
-  readonly status: 400 | 413 | 415;
+  readonly status: 400 | 413;
 
   constructor(input: {
     code: RequestBodyErrorCode;
     message: string;
-    status: 400 | 413 | 415;
+    status: 400 | 413;
   }) {
     super(input.message);
     this.name = "RequestBodyError";
@@ -117,22 +116,6 @@ export async function readJsonBody(
       status: 400
     });
   }
-}
-
-export async function readUrlEncodedBody(
-  request: Request,
-  maxBytes = 16 * 1024
-) {
-  const contentType = request.headers.get("content-type")?.toLowerCase() ?? "";
-  if (!contentType.startsWith("application/x-www-form-urlencoded")) {
-    throw new RequestBodyError({
-      code: "invalid_form_encoding",
-      message: "Form body must be URL encoded.",
-      status: 415
-    });
-  }
-
-  return new URLSearchParams(await readRequestBodyText(request, maxBytes));
 }
 
 export function requestBodyErrorResponse(error: unknown): Response | null {

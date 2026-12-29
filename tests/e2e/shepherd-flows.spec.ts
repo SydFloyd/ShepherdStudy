@@ -106,9 +106,6 @@ test.beforeEach(async ({ page }) => {
   await page.route("**/api/**", async (route) => {
     const path = new URL(route.request().url()).pathname;
     if (path === "/api/knowledge-tree") return route.continue();
-    if (path === "/api/auth/session") return route.fulfill({ json: {} });
-    if (path === "/api/study/threads") return route.fulfill({ json: { threads: [] } });
-    if (path === "/api/account") return route.fulfill({ json: { account: { preferredLanguage: "eng" } } });
     if (path === "/api/bible/translations") return route.fulfill({ json: { translations: [nasb, esv], remoteAvailable: true } });
     await route.fulfill({ status: 500, json: { error: `Unmocked E2E endpoint: ${path}` } });
     throw new Error(`Add an explicit fixture for ${route.request().method()} ${path}`);
@@ -128,7 +125,7 @@ test("Scripture-first home exposes every primary navigation link and routes an a
     await expect(nav.getByRole("link", { name, exact: true })).toHaveAttribute("href", href);
   }
   await nav.getByRole("button", { name: "Tools", exact: true }).click();
-  for (const [name, href] of [["Search", "/search"], ["Compare", "/compare"], ["Interlinear", "/word-lens"], ["Lexicon", "/word-analytics"], ["Memorize", "/memorize"]]) {
+  for (const [name, href] of [["Search", "/search"], ["Compare", "/compare"], ["Interlinear", "/word-lens"], ["Lexicon", "/word-analytics"]]) {
     await expect(nav.getByRole("menuitem", { name, exact: true })).toHaveAttribute("href", href);
   }
   await page.keyboard.press("Escape");
@@ -449,7 +446,7 @@ test("grounded Study exposes related neighborhoods that open the real explorer",
   await page.route("**/api/study", (route) => {
     expect(route.request().method()).toBe("POST");
     const payload: StudyResponsePayload = { mode: "prompt_only", modeName: "Topical Discovery", assistantBehaviorName: "Topical Scout",
-      answer: "Read the passage in context, then bring your questions to prayer and your local church.", context: "", relevance: "", passage: null, recommendations: [], saved: false,
+      answer: "Read the passage in context, then bring your questions to prayer and your local church.", context: "", relevance: "", passage: null, recommendations: [],
       relatedNeighborhoods: [{ id: node.id, label: node.label, keywords: node.keywords }] };
     return route.fulfill({ json: payload });
   });
@@ -510,7 +507,7 @@ test.describe("mobile navigation and layout", () => {
     await expect(toggle).toHaveAttribute("aria-expanded", "false");
     await toggle.click();
     await expect(toggle).toHaveAttribute("aria-expanded", "true");
-    for (const name of ["Read", "Explore", "Study", "Search", "Compare", "Interlinear", "Lexicon", "Memorize"]) await expect(page.getByRole("menuitem", { name, exact: true })).toBeVisible();
+    for (const name of ["Read", "Explore", "Study", "Search", "Compare", "Interlinear", "Lexicon"]) await expect(page.getByRole("menuitem", { name, exact: true })).toBeVisible();
     await page.keyboard.press("Escape");
     await expect(page.getByRole("menu")).toHaveCount(0);
     await expect(toggle).toHaveAttribute("aria-expanded", "false");

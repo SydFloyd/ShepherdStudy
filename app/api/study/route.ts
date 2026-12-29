@@ -1,8 +1,6 @@
 import { NextResponse } from "next/server";
-import { getServerSession } from "next-auth";
 import { z } from "zod";
 
-import { authOptions } from "@/lib/auth";
 import {
   BibleSourceInfo,
   bibleTranslationIdSchema,
@@ -37,9 +35,7 @@ import {
   StudyPassageResult,
   StudyRecommendation
 } from "@/lib/study-contract";
-import { persistStudyTurn } from "@/lib/study-history";
 import { captureServerException } from "@/lib/sentry";
-import { resolveActiveUserId } from "@/lib/session-user";
 import { trackUsageSuccess } from "@/lib/usage-tracking";
 
 const inputSchema = z
@@ -62,9 +58,6 @@ const inputSchema = z
       .optional()
       .default([]),
     translation: bibleTranslationIdSchema.default(DEFAULT_BIBLE_TRANSLATION),
-    threadId: z.string().trim().cuid().optional(),
-    kind: z.enum(["prompt", "verse"]).optional(),
-    userText: z.string().trim().max(4000).optional().or(z.literal("")),
     stream: z.boolean().optional().default(false)
   })
   .refine(
@@ -73,8 +66,8 @@ const inputSchema = z
         value.passage?.trim() || value.prompt?.trim() || value.passages.length > 0
       ),
     {
-    message: "Please provide a passage, a prompt, or both.",
-    path: ["passage"]
+      message: "Please provide a passage, a prompt, or both.",
+      path: ["passage"]
     }
   );
 
@@ -222,11 +215,8 @@ export async function POST(req: Request) {
     const json = await readJsonBody(req);
     const input = inputSchema.parse(json);
     const wantsStream = input.stream === true;
-    const session = await getServerSession(authOptions);
-    const userId = await resolveActiveUserId(session?.user?.id);
     const quotaDecision = await consumeQuota({
       request: req,
-      userId,
       feature: "STUDY"
     });
 
@@ -343,7 +333,6 @@ export async function POST(req: Request) {
         passages: passagesPayload.map((item) => item.reference),
         prompt: effectivePrompt,
         history: input.history,
-        tier: quotaDecision.tier,
         groundedCandidates,
         ...(onAnswerDelta ? { onAnswerDelta, signal } : {})
       });
@@ -497,55 +486,7 @@ export async function POST(req: Request) {
       const legacyPassagePayload =
         selectedVersion.provider === "esv" ? null : passagePayload;
 
-      let thread: {
-        id: string;
-        title: string;
-        translation: string | null;
-        archivedAt: string | null;
-        updatedAt: string;
-      } | null = null;
-
       signal?.throwIfAborted();
-      if (userId) {
-        const turnKind = input.kind ?? (mode === "passage_only" ? "verse" : "prompt");
-        const selectedReferenceText =
-          passagesPayload.length > 0
-            ? passagesPayload.map((item) => item.reference).join("; ")
-            : normalizedPassages.join("; ");
-        const userText =
-          input.userText?.trim() ||
-          (turnKind === "verse"
-            ? `Selected verse${passagesPayload.length > 1 ? "s" : ""}: ${selectedReferenceText || "Unknown passage"}`
-            : normalizedPrompt || selectedReferenceText || "Study prompt");
-
-        thread = await persistStudyTurn({
-          userId,
-          threadId: input.threadId,
-          kind: turnKind,
-          userText,
-          passage: passagesPayload[0]?.reference ?? normalizedPassages[0],
-          passages:
-            passagesPayload.length > 0
-              ? passagesPayload.map((item) => item.reference)
-              : normalizedPassages,
-          translation: selectedTranslation,
-          response: {
-            mode,
-            modeName: modeMeta.modeName,
-            assistantBehaviorName: modeMeta.assistantBehaviorName,
-            answer: response.answer,
-            context: "",
-            relevance: "",
-            recommendations,
-            relatedNeighborhoods,
-            providerNotice,
-            passages: passagesPayload,
-            passage: legacyPassagePayload,
-            saved: true
-          }
-        });
-      }
-
       const payload = {
         mode,
         modeName: modeMeta.modeName,
@@ -558,23 +499,14 @@ export async function POST(req: Request) {
         providerNotice,
         passages: passagesPayload,
         passage: legacyPassagePayload,
-        quota: quotaDecision,
-        saved: Boolean(thread),
-        thread:
-          thread && {
-            id: thread.id,
-            title: thread.title,
-            archivedAt: thread.archivedAt,
-            updatedAt: thread.updatedAt
-          }
+        quota: quotaDecision
       };
 
       logEvent("info", "study.ok", {
         ...requestMeta,
         mode,
         passages: passagesPayload.length,
-        recommendations: recommendations.length,
-        saved: Boolean(thread)
+        recommendations: recommendations.length
       });
 
       await trackUsageSuccess({
@@ -583,7 +515,6 @@ export async function POST(req: Request) {
         pagePath: "/study",
         apiRoute: "/api/study",
         action: "submit",
-        userId,
         requestId
       });
 

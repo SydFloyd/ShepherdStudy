@@ -32,8 +32,6 @@ for (const [reference, direction] of [["John 1:1", "ltr"], ["Genesis 1:1", "rtl"
   test(`interlinear deep links, provenance and keyboard selection (${direction})`, async ({ page }) => {
     const errors: string[] = [];
     page.on("pageerror", (error) => errors.push(error.message));
-    await page.route("**/api/auth/session", (route) => route.fulfill({ json: {} }));
-    await page.route("**/api/account", (route) => route.fulfill({ json: { account: { preferredLanguage: "eng" } } }));
     const remote = { ...getLocalBibleVersion("web")!, value: "dbs:ENGNASB", provider: "dbs", providerId: "ENGNASB", label: "NASB", title: "NASB" };
     await page.route("**/api/bible/translations", (route) => route.fulfill({ json: { translations: [remote], remoteAvailable: true } }));
     await page.route("**/api/word-lens", (route) => {

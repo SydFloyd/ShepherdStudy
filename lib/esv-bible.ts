@@ -1,6 +1,6 @@
 import { z } from "zod";
 
-import { consumeEsvApiQuota } from "@/lib/auth-rate-limit";
+import { consumeEsvApiQuota } from "@/lib/scripture-rate-limit";
 import {
   BibleVersion,
   ESV_TRANSLATION_ID,
@@ -251,7 +251,7 @@ async function fetchEsvSegment(input: {
           Accept: "application/json",
           Authorization: `Token ${apiKey}`,
           "User-Agent":
-            "ShepherdStudy/1.0 (Scripture access; +https://shepstudy.com/info; contact@shepstudy.com)"
+            "ShepherdStudy/1.0 (Scripture access; +https://shepstudy.org/info; contact@shepstudy.org)"
         },
         signal: controller.signal,
         cache: "no-store"

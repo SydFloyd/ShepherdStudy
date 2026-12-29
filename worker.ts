@@ -15,7 +15,7 @@ function withSecurityHeaders(response: Response, pathname: string) {
   for (const { key, value } of securityHeaders()) {
     if (!headers.has(key)) headers.set(key, value);
   }
-  if (/^\/(api|admin)(\/|$)/.test(pathname) && !headers.has("Cache-Control")) {
+  if (/^\/api(\/|$)/.test(pathname) && !headers.has("Cache-Control")) {
     headers.set("Cache-Control", "no-store");
   }
   return new Response(response.body, {
@@ -40,9 +40,9 @@ export default {
     if (url.pathname.startsWith("/_shepherd-data/")) {
       return withSecurityHeaders(new Response("Not Found", { status: 404 }), url.pathname);
     }
-    if (url.hostname === "www.shepstudy.com") {
+    if (url.hostname === "www.shepstudy.org") {
       url.protocol = "https:";
-      url.hostname = "shepstudy.com";
+      url.hostname = "shepstudy.org";
       url.port = "";
       return withSecurityHeaders(Response.redirect(url, 308), url.pathname);
     }
@@ -52,7 +52,7 @@ export default {
   async scheduled(_controller: unknown, env: Env, ctx: Context) {
     const secret = env.CRON_SECRET?.trim();
     if (!secret) return;
-    const request = new Request("https://shepstudy.com/api/maintenance/cleanup", {
+    const request = new Request("https://shepstudy.org/api/maintenance/cleanup", {
       headers: { Authorization: `Bearer ${secret}` }
     });
     const response = await dispatch(request, env, ctx);

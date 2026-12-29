@@ -26,7 +26,8 @@ import {
   searchBibleVersions,
   TRANSLATION_SEARCH_LIMIT
 } from "@/lib/bible-version-search";
-import { loadPreferredLanguage } from "@/lib/preferred-language-client";
+
+const LANGUAGE_FILTER_KEY = "shepherdstudy.languageFilter.v1";
 
 type Props = {
   value: string;
@@ -38,7 +39,6 @@ type Props = {
   required?: boolean;
   ariaDescribedBy?: string;
   className?: string;
-  preferredLanguageIso?: string;
 };
 
 function getVersionMeta(version: BibleVersion): string {
@@ -98,8 +98,7 @@ export function TranslationPicker({
   disabled = false,
   required = false,
   ariaDescribedBy,
-  className,
-  preferredLanguageIso
+  className
 }: Props) {
   const reactId = useId().replace(/:/g, "");
   const inputId = id ?? `translation-picker-${reactId}`;
@@ -120,10 +119,7 @@ export function TranslationPicker({
   const [catalogWarning, setCatalogWarning] = useState<string | null>(null);
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState("");
-  const [languageIso, setLanguageIso] = useState(
-    preferredLanguageIso?.trim().toLowerCase() || DEFAULT_BIBLE_LANGUAGE
-  );
-  const languageChangedRef = useRef(false);
+  const [languageIso, setLanguageIso] = useState(DEFAULT_BIBLE_LANGUAGE);
   const [activeIndex, setActiveIndex] = useState(0);
 
   valueRef.current = value;
@@ -173,25 +169,14 @@ export function TranslationPicker({
   }, []);
 
   useEffect(() => {
-    if (preferredLanguageIso !== undefined) {
-      setLanguageIso(
-        preferredLanguageIso.trim().toLowerCase() || DEFAULT_BIBLE_LANGUAGE
-      );
-      setActiveIndex(0);
-      return;
+    try {
+      // An empty filter means all languages.
+      const stored = window.localStorage.getItem(LANGUAGE_FILTER_KEY);
+      if (stored !== null) setLanguageIso(stored);
+    } catch {
+      // Keep the default when browser storage is unavailable.
     }
-
-    let mounted = true;
-    void loadPreferredLanguage().then((preferredLanguage) => {
-      if (mounted && !languageChangedRef.current) {
-        setLanguageIso(preferredLanguage);
-        setActiveIndex(0);
-      }
-    });
-    return () => {
-      mounted = false;
-    };
-  }, [preferredLanguageIso]);
+  }, []);
 
   const selectedVersion = useMemo(
     () => translations.find((version) => version.value === value) ?? null,
@@ -204,9 +189,13 @@ export function TranslationPicker({
     () => getBibleLanguageOptions(translations),
     [translations]
   );
+  // A remote language may be unavailable while the catalog is offline.
+  const activeLanguage = languageIso && !languageOptions.some((language) => language.iso === languageIso)
+    ? DEFAULT_BIBLE_LANGUAGE
+    : languageIso;
   const languageFilteredTranslations = useMemo(
-    () => filterBibleVersionsByLanguage(translations, languageIso),
-    [languageIso, translations]
+    () => filterBibleVersionsByLanguage(translations, activeLanguage),
+    [activeLanguage, translations]
   );
   const options = useMemo(
     () =>
@@ -373,10 +362,15 @@ export function TranslationPicker({
               <label htmlFor={languageFilterId}>Language</label>
               <select
                 id={languageFilterId}
-                value={languageIso}
+                value={activeLanguage}
                 onChange={(event) => {
-                  languageChangedRef.current = true;
-                  setLanguageIso(event.target.value);
+                  const language = event.target.value;
+                  setLanguageIso(language);
+                  try {
+                    window.localStorage.setItem(LANGUAGE_FILTER_KEY, language);
+                  } catch {
+                    // Filtering still works for this picker.
+                  }
                   setActiveIndex(0);
                 }}
               >
@@ -450,7 +444,7 @@ export function TranslationPicker({
             {options.length === 0 ? (
               <p className="translationPickerEmpty">
                 No translations match{query ? ` “${query}”` : ""}
-                {languageIso ? " in the selected language." : "."}
+                {activeLanguage ? " in the selected language." : "."}
               </p>
             ) : null}
             <p

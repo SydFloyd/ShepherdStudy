@@ -3,7 +3,7 @@ import { resolvedPassage } from "../helpers/scripture-fixtures";
 const mocks = vi.hoisted(() => ({ resolve: vi.fn(), limit: vi.fn(), count: vi.fn(), adjacent: vi.fn(), usage: vi.fn() }));
 vi.mock("@/lib/prisma", () => ({ prisma: { bibleVerse: { count: mocks.count, findFirst: mocks.adjacent } } }));
 vi.mock("@/lib/bible-provider", () => ({ resolvePassageFromBible: mocks.resolve }));
-vi.mock("@/lib/auth-rate-limit", () => ({ consumeDbsReadRateLimit: mocks.limit }));
+vi.mock("@/lib/scripture-rate-limit", () => ({ consumeDbsReadRateLimit: mocks.limit }));
 vi.mock("@/lib/request-context", () => ({ getRequestId: async () => "compare-test" }));
 vi.mock("@/lib/usage-tracking", () => ({ trackUsageSuccess: mocks.usage }));
 

@@ -4,8 +4,7 @@ import { z } from "zod";
 import { extractScriptureReferencesFromText } from "@/lib/scripture";
 import { StudyMode } from "@/lib/study-contract";
 import { createAiJsonCompletion, createAiJsonStreamCompletion } from "@/lib/ai-provider";
-import { getAiModelForTier } from "@/lib/model-tier";
-import type { QuotaTier } from "@/lib/quota";
+import { getAiModel } from "@/lib/ai-model";
 import type { GroundedStudyCandidates } from "@/lib/knowledge-tree-contract";
 
 const recommendationSchema = z.object({
@@ -206,12 +205,11 @@ export async function generateStudyRecommendations(input: {
     role: "user" | "assistant";
     content: string;
   }>;
-  tier?: QuotaTier;
   groundedCandidates?: GroundedStudyCandidates;
   onAnswerDelta?: (delta: string) => void;
   signal?: AbortSignal;
 }): Promise<StudyResponse> {
-  const model = getAiModelForTier(input.tier ?? "ANONYMOUS");
+  const model = getAiModel();
 
   const passages = (input.passages ?? []).filter((item) => item.trim().length > 0);
   const passageList =

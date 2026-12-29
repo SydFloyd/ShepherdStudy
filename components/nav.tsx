@@ -2,31 +2,24 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { signOut } from "next-auth/react";
 import { MouseEvent as ReactMouseEvent, useEffect, useRef, useState } from "react";
 
 import { DisplayPreferencesMenu } from "@/components/display-preferences-menu";
 import { useQuickJump } from "@/components/quick-jump-palette";
-import { useAuthStatus } from "@/hooks/use-auth-status";
 
 const TOOL_ROUTES = [
   { href: "/search", label: "Search" },
   { href: "/compare", label: "Compare" },
   { href: "/word-lens", label: "Interlinear" },
-  { href: "/word-analytics", label: "Lexicon" },
-  { href: "/memorize", label: "Memorize" }
+  { href: "/word-analytics", label: "Lexicon" }
 ] as const;
 
 export function Nav() {
   const { open: openQuickJump } = useQuickJump();
-  const { status } = useAuthStatus();
   const pathname = usePathname();
-  const isAuthenticated = status === "authenticated";
   const [toolsMenuOpen, setToolsMenuOpen] = useState(false);
-  const [accountMenuOpen, setAccountMenuOpen] = useState(false);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const toolsMenuRef = useRef<HTMLDivElement | null>(null);
-  const accountMenuRef = useRef<HTMLDivElement | null>(null);
   const mobileMenuRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
@@ -35,21 +28,16 @@ export function Nav() {
       if (target && toolsMenuRef.current?.contains(target)) {
         return;
       }
-      if (target && accountMenuRef.current?.contains(target)) {
-        return;
-      }
       if (target && mobileMenuRef.current?.contains(target)) {
         return;
       }
       setToolsMenuOpen(false);
-      setAccountMenuOpen(false);
       setMobileMenuOpen(false);
     }
 
     function onKeyDown(event: KeyboardEvent) {
       if (event.key === "Escape") {
         setToolsMenuOpen(false);
-        setAccountMenuOpen(false);
         setMobileMenuOpen(false);
       }
     }
@@ -64,7 +52,6 @@ export function Nav() {
 
   useEffect(() => {
     setToolsMenuOpen(false);
-    setAccountMenuOpen(false);
     setMobileMenuOpen(false);
   }, [pathname]);
 
@@ -88,6 +75,7 @@ export function Nav() {
       return;
     }
     event.preventDefault();
+    setMobileMenuOpen(false);
     window.dispatchEvent(new CustomEvent("study:new"));
   }
 
@@ -114,7 +102,6 @@ export function Nav() {
             className={`navToolsButton${isToolsActive ? " navRouteLinkActive" : ""}`}
             onClick={() => {
               setToolsMenuOpen((current) => !current);
-              setAccountMenuOpen(false);
               setMobileMenuOpen(false);
             }}
             aria-expanded={toolsMenuOpen}
@@ -167,45 +154,6 @@ export function Nav() {
           <kbd className="navJumpShortcut" aria-hidden="true">/</kbd>
         </button>
         <div className="navDesktopDisplay"><DisplayPreferencesMenu /></div>
-        <div className="navDesktopAccount">
-          {isAuthenticated ? (
-            <div className="navAccountMenu" ref={accountMenuRef}>
-              <button
-                type="button"
-                className="navAccountButton"
-                onClick={() => {
-                  setAccountMenuOpen((current) => !current);
-                  setToolsMenuOpen(false);
-                  setMobileMenuOpen(false);
-                }}
-                aria-expanded={accountMenuOpen}
-                aria-haspopup="menu"
-              >
-                Account
-              </button>
-              {accountMenuOpen ? (
-                <div className="navAccountDropdown" role="menu">
-                  <Link href="/account" onClick={() => setAccountMenuOpen(false)} role="menuitem">
-                    Settings
-                  </Link>
-                  <button
-                    type="button"
-                    className="navAccountSignout"
-                    role="menuitem"
-                    onClick={() => {
-                      setAccountMenuOpen(false);
-                      void signOut({ callbackUrl: "/" });
-                    }}
-                  >
-                    Sign out
-                  </button>
-                </div>
-              ) : null}
-            </div>
-          ) : (
-            <Link href="/login" className="navSignInLink">Sign in</Link>
-          )}
-        </div>
       </div>
       <div className="navMobileMenu" ref={mobileMenuRef}>
         <button
@@ -214,7 +162,6 @@ export function Nav() {
           onClick={() => {
             setMobileMenuOpen((current) => !current);
             setToolsMenuOpen(false);
-            setAccountMenuOpen(false);
           }}
           aria-expanded={mobileMenuOpen}
           aria-haspopup="menu"
@@ -246,28 +193,6 @@ export function Nav() {
                 {tool.label}
               </Link>
             ))}
-            {isAuthenticated ? (
-              <>
-                <Link href="/account" role="menuitem">
-                  Settings
-                </Link>
-                <button
-                  type="button"
-                  className="navAccountSignout"
-                  role="menuitem"
-                  onClick={() => {
-                    setMobileMenuOpen(false);
-                    void signOut({ callbackUrl: "/" });
-                  }}
-                >
-                  Sign out
-                </button>
-              </>
-            ) : (
-              <Link href="/login" role="menuitem">
-                Sign in
-              </Link>
-            )}
           </div>
         ) : null}
       </div>

@@ -27,7 +27,6 @@ jobs:
     env:
       DATABASE_URL: postgresql://shepherd:shepherd-ci@127.0.0.1:5432/shepherd_test
       DIRECT_URL: postgresql://shepherd:shepherd-ci@127.0.0.1:5432/shepherd_test
-      NEXTAUTH_SECRET: ci-build-secret-that-is-long-enough
       QUOTA_ACTOR_SECRET: ci-quota-secret-that-is-long-enough
       RATE_LIMIT_SECRET: ci-rate-limit-secret-that-is-long-enough
       RUN_POSTGRES_INTEGRATION: "1"

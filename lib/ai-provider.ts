@@ -11,7 +11,7 @@ export type AiProvider = "openrouter-zdr" | "local" | "openai-compatible" | "ope
 type JsonMode = "auto" | "json_object" | "prompt_only";
 
 const AI_ENV_KEYS = [
-  "AI_PROVIDER", "AI_BASE_URL", "AI_API_KEY", "AI_MODEL", "AI_PAID_MODEL",
+  "AI_PROVIDER", "AI_BASE_URL", "AI_API_KEY", "AI_MODEL",
   "AI_ZDR_REQUIRED", "AI_JSON_MODE", "AI_ALLOW_PRIVATE_HTTP", "AI_TIMEOUT_MS"
 ] as const;
 
@@ -173,7 +173,7 @@ function prepareJsonCompletion(input: Pick<JsonCompletionInput<z.ZodTypeAny>, "m
     timeout: config.timeout,
     maxRetries: 2,
     ...(config.enforceOpenRouterZdr ? {
-      defaultHeaders: { "HTTP-Referer": "https://shepstudy.com", "X-Title": "ShepherdStudy" }
+      defaultHeaders: { "HTTP-Referer": "https://shepstudy.org", "X-Title": "ShepherdStudy" }
     } : {})
   });
   const request = {

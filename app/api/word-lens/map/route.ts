@@ -1,8 +1,6 @@
 import { NextResponse } from "next/server";
-import { getServerSession } from "next-auth";
 import { z } from "zod";
 
-import { authOptions } from "@/lib/auth";
 import {
   BibleSourceInfo,
   bibleTranslationIdSchema,
@@ -13,7 +11,7 @@ import {
   bibleProviderErrorResponse
 } from "@/lib/bible-provider-error";
 import { getRequestMeta, logEvent } from "@/lib/logger";
-import { getAiModelForTier } from "@/lib/model-tier";
+import { getAiModel } from "@/lib/ai-model";
 import { generateWordLensInterlinearMap } from "@/lib/original-word-lens";
 import { prisma } from "@/lib/prisma";
 import { consumeQuota } from "@/lib/quota";
@@ -39,7 +37,6 @@ import {
   getWordLensCacheCoordinates,
   resolveWordLensContext
 } from "@/lib/word-lens-data";
-import { resolveActiveUserId } from "@/lib/session-user";
 import { trackUsageSuccess } from "@/lib/usage-tracking";
 
 const inputSchema = z.object({
@@ -110,11 +107,8 @@ export async function POST(req: Request) {
 
   try {
     const input = inputSchema.parse(await readJsonBody(req));
-    const session = await getServerSession(authOptions);
-    const userId = await resolveActiveUserId(session?.user?.id);
     const quotaDecision = await consumeQuota({
       request: req,
-      userId,
       feature: "INTERLINEAR"
     });
     if (!quotaDecision.allowed) {
@@ -133,7 +127,7 @@ export async function POST(req: Request) {
       );
     }
 
-    const model = getAiModelForTier(quotaDecision.tier);
+    const model = getAiModel();
     const promptVersion = getWordLensPromptVersion();
     const requestCacheCoordinates = getWordLensCacheCoordinates(input);
     const requestCacheKey = requestCacheCoordinates
@@ -159,7 +153,6 @@ export async function POST(req: Request) {
         pagePath: "/word-lens",
         apiRoute: "/api/word-lens/map",
         action: "translation_map",
-        userId,
         requestId
       });
       return NextResponse.json({
@@ -211,7 +204,6 @@ export async function POST(req: Request) {
           pagePath: "/word-lens",
           apiRoute: "/api/word-lens/map",
           action: "translation_map",
-          userId,
           requestId
         });
         return NextResponse.json({
@@ -338,7 +330,6 @@ export async function POST(req: Request) {
       pagePath: "/word-lens",
       apiRoute: "/api/word-lens/map",
       action: "translation_map",
-      userId,
       requestId
     });
 

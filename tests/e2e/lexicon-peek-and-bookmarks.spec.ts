@@ -6,8 +6,6 @@ import type { WordAnalyticsPayload } from "../../lib/word-analytics";
 test.use({ viewport: { width: 390, height: 844 } });
 
 test.beforeEach(async ({ page }) => {
-  await page.route("**/api/auth/session", (route) => route.fulfill({ json: {} }));
-  await page.route("**/api/account", (route) => route.fulfill({ json: { account: { preferredLanguage: "eng" } } }));
   await page.route("**/api/bible/translations", (route) => route.fulfill({ json: { translations: [], remoteAvailable: false } }));
   await page.route("**/api/word-lens", (route) => {
     const { reference, translation, mode } = route.request().postDataJSON();

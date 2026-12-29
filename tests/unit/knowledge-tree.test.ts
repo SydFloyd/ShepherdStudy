@@ -9,7 +9,6 @@ import {
   searchKnowledgeTree
 } from "@/lib/knowledge-tree";
 import type { KnowledgeTreeNode } from "@/lib/knowledge-tree-contract";
-import { studyResponsePayloadSchema } from "@/lib/persistence-schemas";
 import { parseScriptureReference } from "@/lib/scripture";
 
 const artifactText = readFileSync("data/knowledge-tree.json", "utf8");
@@ -152,13 +151,5 @@ describe("grounded study candidates", () => {
     expect(getGroundedStudyCandidates("zzzxqv")).toEqual({ neighborhoods: [], passages: [] });
     expect(getGroundedStudyCandidates("prayer", { maxNeighborhoods: 0 })).toEqual({ neighborhoods: [], passages: [] });
     expect(getGroundedStudyCandidates("prayer", { maxPassages: 0 }).passages).toEqual([]);
-  });
-
-  it("keeps saved study payloads compatible with old responses and optional neighborhoods", () => {
-    const response = { mode: "prompt_only", modeName: "Topical Discovery", assistantBehaviorName: "Topical Scout", answer: "Read prayerfully.", context: "", relevance: "", passage: null, recommendations: [], saved: true };
-    expect(studyResponsePayloadSchema.safeParse(response).success).toBe(true);
-    const relatedNeighborhoods = getGroundedStudyCandidates("prayer").neighborhoods;
-    expect(studyResponsePayloadSchema.parse({ ...response, relatedNeighborhoods }).relatedNeighborhoods).toEqual(relatedNeighborhoods);
-    expect(studyResponsePayloadSchema.safeParse({ ...response, relatedNeighborhoods: Array(4).fill(relatedNeighborhoods[0]) }).success).toBe(false);
   });
 });

@@ -6,7 +6,7 @@ vi.mock("@/lib/bible-provider", () => ({ getChapterFromBible: mocks.chapter }));
 vi.mock("@/lib/prisma", () => ({ prisma: { bibleVerse: { count: mocks.count } } }));
 vi.mock("next/headers", () => ({ headers: async () => new Headers() }));
 vi.mock("next/navigation", () => ({ useRouter: () => ({ push: vi.fn() }), usePathname: () => "/passage/romans/8", useSearchParams: () => new URLSearchParams() }));
-vi.mock("@/lib/auth-rate-limit", () => ({ consumeDbsReadRateLimit: mocks.rateLimit }));
+vi.mock("@/lib/scripture-rate-limit", () => ({ consumeDbsReadRateLimit: mocks.rateLimit }));
 vi.mock("@/components/quick-jump-palette", () => ({ useQuickJump: () => ({ isOpen: false }) }));
 vi.mock("@/components/translation-picker", () => ({ TranslationPicker: ({ value }: { value: string }) => value }));
 

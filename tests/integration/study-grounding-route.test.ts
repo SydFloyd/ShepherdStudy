@@ -1,13 +1,11 @@
 import { resolvedPassage } from "../helpers/scripture-fixtures";
 
 const mocks = vi.hoisted(() => ({
-  complete: vi.fn(), stream: vi.fn(), resolve: vi.fn(), user: vi.fn(),
-  persist: vi.fn(), count: vi.fn(), quota: vi.fn(), track: vi.fn()
+  complete: vi.fn(), stream: vi.fn(), resolve: vi.fn(),
+  count: vi.fn(), quota: vi.fn(), track: vi.fn()
 }));
-vi.mock("next-auth", () => ({ getServerSession: vi.fn(async () => null) }));
-vi.mock("@/lib/auth", () => ({ authOptions: {} }));
 vi.mock("@/lib/ai-provider", () => ({ createAiJsonCompletion: mocks.complete, createAiJsonStreamCompletion: mocks.stream }));
-vi.mock("@/lib/model-tier", () => ({ getAiModelForTier: () => "existing-private-model" }));
+vi.mock("@/lib/ai-model", () => ({ getAiModel: () => "existing-private-model" }));
 vi.mock("@/lib/bible-provider", () => ({ resolvePassageFromBible: mocks.resolve }));
 vi.mock("@/lib/bible-catalog", async () => {
   const { getLocalBibleVersion, toBibleSourceInfo } = await import("@/lib/bible");
@@ -16,8 +14,6 @@ vi.mock("@/lib/bible-catalog", async () => {
   } : null) };
 });
 vi.mock("@/lib/quota", () => ({ consumeQuota: mocks.quota }));
-vi.mock("@/lib/session-user", () => ({ resolveActiveUserId: mocks.user }));
-vi.mock("@/lib/study-history", () => ({ persistStudyTurn: mocks.persist }));
 vi.mock("@/lib/usage-tracking", () => ({ trackUsageSuccess: mocks.track }));
 vi.mock("@/lib/request-context", () => ({ getRequestId: vi.fn(async () => "grounding-request") }));
 vi.mock("@/lib/logger", () => ({ getRequestMeta: () => ({}), logEvent: vi.fn() }));
@@ -27,7 +23,6 @@ vi.mock("@/lib/prisma", () => ({ prisma: { bibleVerse: { count: mocks.count } } 
 import { POST } from "@/app/api/study/route";
 import { createSseEventParser } from "@/lib/ai-json-stream";
 import { getGroundedStudyCandidates } from "@/lib/knowledge-tree";
-import { studyResponsePayloadSchema } from "@/lib/persistence-schemas";
 import { parseScriptureReference } from "@/lib/scripture";
 
 function post(body: Record<string, unknown>, signal?: AbortSignal) {
@@ -44,9 +39,8 @@ const aiResult = {
 
 beforeEach(() => {
   Object.values(mocks).forEach((mock) => mock.mockReset());
-  mocks.user.mockResolvedValue(null);
   mocks.count.mockResolvedValue(879);
-  mocks.quota.mockResolvedValue({ allowed: true, tier: "ANONYMOUS" });
+  mocks.quota.mockResolvedValue({ allowed: true });
   // These may be outside retrieved candidates: grounding must preserve canonical coverage.
   mocks.complete.mockResolvedValue(aiResult);
   mocks.stream.mockResolvedValue(aiResult);
@@ -55,7 +49,6 @@ beforeEach(() => {
     return { ...resolvedPassage(translation), parsed, resolvedReference: reference, resolvedBook: parsed.book,
       chapterReference: `${parsed.book} ${parsed.chapter}` };
   });
-  mocks.persist.mockResolvedValue({ id: "thread-1", title: "Prayer", archivedAt: null, updatedAt: "2026-12-07T00:00:00.000Z" });
 });
 
 function readEvents() {
@@ -74,7 +67,7 @@ describe("grounded topical study HTTP flow", () => {
     expect(response.status).toBe(200);
     const payload = await response.json();
     expect(payload).toMatchObject({ mode, answer: expect.any(String), context: "", relevance: "", passage: expect.any(Object),
-      passages: expect.any(Array), recommendations: expect.any(Array), saved: false, relatedNeighborhoods: expected.neighborhoods });
+      passages: expect.any(Array), recommendations: expect.any(Array), relatedNeighborhoods: expected.neighborhoods });
     const request = mocks.complete.mock.calls[0][0];
     expect(request.model).toBe("existing-private-model");
     expect(request.messages.at(-1).content).toContain(JSON.stringify(expected));
@@ -103,15 +96,19 @@ describe("grounded topical study HTTP flow", () => {
     expect(payload.recommendations).toHaveLength(2);
   });
 
-  it("persists optional neighborhood metadata in a loadable saved response", async () => {
-    mocks.user.mockResolvedValue("user-1");
-    const response = await post({ prompt: "prayer" });
+  it("uses only the supplied context for follow-up questions", async () => {
+    const history = [
+      { role: "user", content: "What does John 3:16 mean?" },
+      { role: "assistant", content: "Consider the gift of the Son." }
+    ];
+    const response = await post({ prompt: "What comes next?", history });
     expect(response.status).toBe(200);
     const payload = await response.json();
-    expect(payload.saved).toBe(true);
-    const savedResponse = mocks.persist.mock.calls[0][0].response;
-    expect(savedResponse.relatedNeighborhoods).toEqual(payload.relatedNeighborhoods);
-    expect(studyResponsePayloadSchema.safeParse(savedResponse).success).toBe(true);
+    expect(payload).not.toHaveProperty("saved");
+    expect(payload).not.toHaveProperty("thread");
+    expect(mocks.complete.mock.calls[0][0].messages.slice(1, -1)).toEqual(history);
+    await post({ prompt: "What comes next?" });
+    expect(mocks.complete.mock.calls[1][0].messages.slice(1, -1)).toEqual([]);
   });
 
   it("continues applying the real Crossway budget to ESV study text", async () => {
@@ -128,7 +125,6 @@ describe("streaming study HTTP flow", () => {
     const prompt = "How should I pray? prayer mercy";
     let finish!: (result: typeof aiResult) => void;
     const completion = new Promise<typeof aiResult>((resolve) => { finish = resolve; });
-    mocks.user.mockResolvedValue("user-1");
     mocks.stream.mockImplementation(({ onFieldDelta }: { onFieldDelta: (text: string) => void }) => {
       onFieldDelta("Read prayerfully");
       onFieldDelta(" and practice faithful obedience.");
@@ -158,21 +154,18 @@ describe("streaming study HTTP flow", () => {
     expect(mocks.stream.mock.calls[0][0].messages.at(-1).content).toContain(JSON.stringify(grounded));
     expect(mocks.stream.mock.calls[0][0].streamField).toBe("answer");
     expect(mocks.complete).not.toHaveBeenCalled();
-    expect(mocks.persist).not.toHaveBeenCalled();
     expect(mocks.track).not.toHaveBeenCalled();
 
     finish(aiResult);
     push(decoder.decode((await reader.read()).value));
     expect((await reader.read()).done).toBe(true);
-    expect(mocks.persist).toHaveBeenCalledOnce();
     expect(mocks.track).toHaveBeenCalledOnce();
     const legacy = await post({ prompt, stream: false });
     expect(legacy.headers.get("content-type")).toContain("application/json");
     expect(events[3]).toEqual({ event: "done", data: await legacy.json() });
     expect(events[3].data).toMatchObject({
       passage: { origin: "anchor", reference: "John 3:16" },
-      recommendations: [{ reference: "Genesis 1:1" }, { reference: "Romans 8:1" }],
-      saved: true
+      recommendations: [{ reference: "Genesis 1:1" }, { reference: "Romans 8:1" }]
     });
   });
 
@@ -186,8 +179,7 @@ describe("streaming study HTTP flow", () => {
     expect(events[1].event).toBe("done");
   });
 
-  it("maps a mid-stream upstream error without persisting a partial turn", async () => {
-    mocks.user.mockResolvedValue("user-1");
+  it("maps a mid-stream upstream error without counting a partial turn", async () => {
     mocks.stream.mockImplementation(async ({ onFieldDelta }: { onFieldDelta: (text: string) => void }) => {
       onFieldDelta("Partial answer");
       throw { status: 422, message: "No endpoints found matching data policy" };
@@ -198,7 +190,6 @@ describe("streaming study HTTP flow", () => {
     expect(response.status).toBe(200);
     expect(events.map(({ event }) => event)).toEqual(["meta", "delta", "error"]);
     expect(events[2].data).toEqual({ error: expect.stringContaining("required privacy policy"), status: 503 });
-    expect(mocks.persist).not.toHaveBeenCalled();
     expect(mocks.track).not.toHaveBeenCalled();
   });
 
@@ -245,7 +236,6 @@ describe("streaming study HTTP flow", () => {
     push(await response.text());
     expect(events.map(({ event }) => event)).toEqual(["meta"]);
     expect(upstreamAborted).toHaveBeenCalledOnce();
-    expect(mocks.persist).not.toHaveBeenCalled();
     expect(mocks.track).not.toHaveBeenCalled();
   });
 });

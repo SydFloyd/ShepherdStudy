@@ -237,7 +237,6 @@ function VerseStudyDrawer({ verse, reference, book, chapter, source, onClose, al
         <Link prefetch={false} href={`/compare?${compareQuery}`}>Compare</Link>
         <Link prefetch={false} href={`/word-lens?${interlinearQuery}`}>Full Interlinear</Link>
         <Link prefetch={false} href={`/study?${verseQuery}`}>Study</Link>
-        <Link prefetch={false} href={`/memorize?${verseQuery}`}>Memorize</Link>
       </nav>
       <div className="verseDrawerTabs" role="tablist" aria-label="Verse study tools">
         {TABS.map((item, index) => (

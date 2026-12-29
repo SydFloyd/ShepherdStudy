@@ -15,7 +15,6 @@ import {
   getAiPrivacyPosture,
   resolveAiProvider
 } from "@/lib/ai-provider";
-import { generateMemorizationRecommendations } from "@/lib/memorization-recommendations";
 import { generateStudyRecommendations } from "@/lib/openai";
 import {
   generateWordLensInterlinearMap,
@@ -25,9 +24,9 @@ import {
 } from "@/lib/original-word-lens";
 
 const envKeys = [
-  "AI_PROVIDER", "AI_BASE_URL", "AI_API_KEY", "AI_MODEL", "AI_PAID_MODEL",
+  "AI_PROVIDER", "AI_BASE_URL", "AI_API_KEY", "AI_MODEL",
   "AI_ZDR_REQUIRED", "AI_JSON_MODE", "AI_ALLOW_PRIVATE_HTTP", "AI_TIMEOUT_MS",
-  "OPENAI_API_KEY", "OPENAI_MODEL", "OPENAI_PAID_MODEL", "OPENAI_ORGANIZATION",
+  "OPENAI_API_KEY", "OPENAI_MODEL", "OPENAI_ORGANIZATION",
   "OPENAI_PROJECT", "OPENAI_BASE_URL", "OPENAI_ORG_ID", "OPENAI_PROJECT_ID"
 ];
 const schema = z.object({ answer: z.string() });
@@ -186,7 +185,7 @@ describe("OpenRouter privacy routing", () => {
     }));
     expect(mocks.client).toHaveBeenCalledWith(expect.objectContaining({
       baseURL: "https://openrouter.ai/api/v1",
-      defaultHeaders: { "HTTP-Referer": "https://shepstudy.com", "X-Title": "ShepherdStudy" }
+      defaultHeaders: { "HTTP-Referer": "https://shepstudy.org", "X-Title": "ShepherdStudy" }
     }));
   });
 
@@ -196,7 +195,7 @@ describe("OpenRouter privacy routing", () => {
     vi.stubEnv("AI_ZDR_REQUIRED", "true");
     await createAiJsonCompletion(input);
     expect(mocks.create.mock.calls[0][0].provider).toEqual({ data_collection: "deny", zdr: true });
-    expect(mocks.client.mock.calls[0][0].defaultHeaders).toEqual({ "HTTP-Referer": "https://shepstudy.com", "X-Title": "ShepherdStudy" });
+    expect(mocks.client.mock.calls[0][0].defaultHeaders).toEqual({ "HTTP-Referer": "https://shepstudy.org", "X-Title": "ShepherdStudy" });
   });
 
   it("does not send router metadata to other services", async () => {
@@ -316,7 +315,7 @@ describe("streaming JSON completion", () => {
     expect(mocks.client).toHaveBeenLastCalledWith(expect.objectContaining({
       baseURL: "https://openrouter.ai/api/v1",
       timeout: 12345,
-      defaultHeaders: { "HTTP-Referer": "https://shepstudy.com", "X-Title": "ShepherdStudy" }
+      defaultHeaders: { "HTTP-Referer": "https://shepstudy.org", "X-Title": "ShepherdStudy" }
     }));
   });
 
@@ -407,7 +406,6 @@ describe("AI caller regression coverage", () => {
   beforeEach(() => {
     vi.stubEnv("AI_PROVIDER", "local");
     vi.stubEnv("AI_MODEL", "homelab-standard");
-    vi.stubEnv("AI_PAID_MODEL", "homelab-paid");
   });
 
   it("keeps study history continuity and recommendation cleanup with wrapped JSON", async () => {
@@ -416,13 +414,13 @@ describe("AI caller regression coverage", () => {
       recommendations: [{ reference: "John 3:16" }, { reference: "Romans 8:1" }, { reference: "Ephesians 2:8" }]
     })}`));
     const result = await generateStudyRecommendations({
-      mode: "prompt_only", prompt: "How can I trust God?", tier: "PAID",
+      mode: "prompt_only", prompt: "How can I trust God?",
       history: [{ role: "assistant", content: "Return to Scripture." }]
     });
     expect(result.answer).toBe("Read these passages prayerfully.");
     expect(result.recommendations).toContainEqual({ reference: "Psalms 23:1" });
     const request = mocks.create.mock.calls[0][0];
-    expect(request.model).toBe("homelab-paid");
+    expect(request.model).toBe("homelab-standard");
     expect(request.messages).toContainEqual({ role: "assistant", content: "Return to Scripture." });
     expect(request.messages.at(-1).content).toContain("How can I trust God?");
   });
@@ -442,24 +440,6 @@ describe("AI caller regression coverage", () => {
     expect(mocks.create).toHaveBeenCalledOnce();
   });
 
-  it("sends only saved references and translation for memorization inference", async () => {
-    const recommendations = [
-      { reference: "John 3:16", reason: "Remember the gospel." },
-      { reference: "Psalm 23:1", reason: "Trust the Lord." },
-      { reference: "Romans 8:1", reason: "Rest in Christ." }
-    ];
-    mocks.create.mockResolvedValue(completion(JSON.stringify({ recommendations })));
-    const requestInput = {
-      savedReferences: ["Philippians 4:6"], translation: "web", tier: "FREE" as const,
-      email: "private-account@example.com", userId: "private-user-id", recallAnswer: "private-written-recall"
-    };
-    expect(await generateMemorizationRecommendations(requestInput)).toEqual({ model: "homelab-standard", recommendations });
-    const sent = JSON.stringify(mocks.create.mock.calls[0][0]);
-    expect(sent).toContain("Philippians 4:6");
-    expect(sent).toContain("WEB");
-    expect(sent).not.toMatch(/private-account|private-user-id|private-written-recall/);
-  });
-
   it("keeps all Word Lens helpers on the shared provider and filters invalid rows", async () => {
     const words = [{ position: 1, text: "λόγος", lemma: null, strong: null, morph: null }];
     const base = { reference: "John 1:1", sourceTranslationName: "UGNT", words };
@@ -472,9 +452,9 @@ describe("AI caller regression coverage", () => {
     mocks.create.mockResolvedValue(completion('{"rows":[{"position":1,"note":"A lexical note."}]}'));
     expect(await generateWordLensNotes(context)).toEqual([{ position: 1, note: "A lexical note." }]);
     mocks.create.mockResolvedValue(completion('{"rows":[{"position":1,"partOfSpeech":"noun"}]}'));
-    expect(await generateWordLensMorphology({ ...base, model: "homelab-paid" })).toEqual([
+    expect(await generateWordLensMorphology({ ...base, model: "custom-model" })).toEqual([
       { position: 1, partOfSpeech: "noun", type: "", gender: "", number: "", state: "", long: "" }
     ]);
-    expect(mocks.create.mock.calls.at(-1)?.[0].model).toBe("homelab-paid");
+    expect(mocks.create.mock.calls.at(-1)?.[0].model).toBe("custom-model");
   });
 });

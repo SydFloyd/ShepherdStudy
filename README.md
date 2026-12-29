@@ -1,7 +1,8 @@
 # ShepherdStudy
 
-Bible study web application with Scripture-first, assistive AI recommendations
-through configurable OpenAI-compatible inference providers.
+[ShepherdStudy](https://shepstudy.org) offers free public Scripture tools and
+optional AI assistance without accounts or payments. Contact
+[contact@shepstudy.org](mailto:contact@shepstudy.org).
 
 ## Mission Guardrails
 
@@ -11,7 +12,7 @@ Its mission principles and non-negotiables are intended to remain unchanged.
 ## Stack
 
 - Next.js (App Router, TypeScript)
-- NextAuth (credentials auth)
+- Cloudflare Workers with vinext and a static asset binding
 - Prisma + PostgreSQL (Neon in production)
 - OpenAI-compatible Node SDK transport (OpenRouter ZDR, self-hosted, or other providers)
 
@@ -47,17 +48,15 @@ Its mission principles and non-negotiables are intended to remain unchanged.
   meanings, transliterations such as `chesed`, original words, or Strong's codes.
   Read definitions, pronunciation, clickable derivation roots, book distribution,
   morphology statistics, and English verse previews without AI quota use.
-- **Grounded private study (`/study`)**: passage-only, question-only, or combined
-  study requests return assistive suggestions and related Knowledge Tree links.
-  Authenticated users can save and revisit study threads. Weigh every suggestion
-  against Scripture, prayer, and counsel in the local church.
-- **Memorization (`/memorize`)**: save verses, ranges, or chapters; practice written
-  recall and reverse-address flashcards; receive cached next-passage suggestions.
-  Written recall is scored locally without sending answers for AI inference.
+- **Study (`/study`)** streams answers for questions, passages, or both.
+  Topical prompts use grounded Knowledge Tree candidates. React keeps the
+  conversation in the open page and sends recent turns and condensed earlier
+  context for follow-ups. Reload or start a new study to clear the conversation.
+  The server does not store conversations.
+- Reader preferences, language filters, bookmarks, last passage, and recent
+  jumps use browser storage. Translation selections travel in links.
 - Searchable multilingual translation pickers, Digital Bible Society editions,
   bounded on-demand ESV access, UHB/UGNT originals, and source attribution.
-- Verified email/password accounts, Postmark verification and recovery, and
-  optional contributions through hosted Stripe Checkout.
 - Server-configured OpenRouter ZDR and local OpenAI-compatible inference,
   including vLLM/Ollama on DGX Spark or 2×3090 hosts; resumable Interlinear cache
   prewarming uses the same server-side configuration.
@@ -72,19 +71,14 @@ Use Node.js 24 or newer (or prefix commands with `mise exec --` when using mise)
 npm install
 ```
 
-2. Configure environment:
+2. Configure the server environment.
 
-```bash
-cp .env.example .env
-```
-
-Set `NEXTAUTH_SECRET`, the `AI_*` configuration described below, `TURNSTILE_SECRET`,
-`TURNSTILE_HOSTNAMES` (or an exact `NEXTAUTH_URL` fallback), `CRON_SECRET`, `POSTMARK_API_KEY`, and
-`POSTMARK_FROM_EMAIL`. Set `STRIPE_SECRET_KEY` to accept optional contributions
-through hosted Stripe Checkout; the publishable key is not used by this flow.
-The Postmark sender must be a confirmed sender signature or use a verified
-domain. Use `localhost,127.0.0.1` only for local development; production must
-list only its public registration hostnames.
+Use `DATABASE_URL` for runtime PostgreSQL access. Reserve `DIRECT_URL` for
+database administration. Set `RATE_LIMIT_SECRET` for stable pseudonymous IP
+identifiers. The fallback key is `QUOTA_ACTOR_SECRET`. Configure inference
+with the `AI_*` settings below. Use separate random values of at least 16
+characters for `ADMIN_METRICS_KEY` and `CRON_SECRET` to enable the protected
+operations. Keep server credentials out of client code and version control.
 
 Set `ESV_API_KEY` to offer the English Standard Version. ESV text is fetched
 server-side; never expose this token through a `NEXT_PUBLIC_` variable.
@@ -93,16 +87,11 @@ The Cloudflare Worker uses the edge-provided `cf-connecting-ip` for anonymous
 quotas and rate limits. On a separate Node origin, that header requires an
 authenticated proxy with a shared `CLOUDFLARE_PROXY_SECRET`.
 
-3. Generate Prisma client and migrate DB:
+3. Generate the Prisma client with `npx prisma generate`.
 
-```bash
-npx prisma generate
-npm run db:migrate:deploy
-npm run import:bibles
-npm run import:usfm
-npm run import:original
-npm run import:lexicon
-```
+An existing populated Neon database needs no schema changes. Legacy models
+remain in Prisma for compatibility. For a new database, see [Neon setup](NEON_SETUP.md)
+and the import commands under Bible data architecture.
 
 4. Run the app:
 
@@ -119,13 +108,28 @@ Open `http://localhost:3000`.
 through the Worker’s `ASSETS` binding. Keep the matching `run_worker_first`
 rule so direct requests receive a 404.
 
-`npm run build:production` selects the `shepstudy.com` custom domain. The
+`npm run build:production` selects the `shepstudy.org` custom domain. The
 `www` redirect also requires routing that hostname to this Worker. Provide
 public `NEXT_PUBLIC_*` settings at build time and configure server credentials
 as Worker secrets. Prisma uses a Neon `DATABASE_URL` at runtime. Migrations
 use `DIRECT_URL` separately. The daily cleanup runs at 03:17 UTC when
 `CRON_SECRET` is configured. Use at least 16 characters for that binding.
-`SENTRY_DSN` enables server error envelopes.
+`SENTRY_DSN` enables server error envelopes. Optional browser analytics uses
+`NEXT_PUBLIC_ANALYTICS_SCRIPT_SRC` and `NEXT_PUBLIC_ANALYTICS_DOMAIN`. Set the
+latter to `shepstudy.org` when enabling analytics on the production domain.
+
+## Public usage limits
+
+| Tool | Per IP per UTC day | Per IP per minute |
+| --- | --- | --- |
+| Study | `ANONYMOUS_STUDY_DAILY_LIMIT` (5) | `ANONYMOUS_STUDY_BURST_PER_MINUTE` (3) |
+| AI Interlinear and map combined | `ANONYMOUS_INTERLINEAR_DAILY_LIMIT` (20) | `ANONYMOUS_INTERLINEAR_BURST_PER_MINUTE` (8) |
+
+Lexical lookups and local Scripture browsing use no AI quota. The DBS read
+limiter defaults to 120 requests per IP and 5,000 overall per ten minutes.
+Crossway requests share minute, hour, and day limits. Rate-limited clients
+should respect `Retry-After`. Quota and usage rows have a null `userId`.
+
 
 ## Privacy-first AI configuration
 
@@ -145,14 +149,13 @@ AI_PROVIDER="openrouter-zdr"
 AI_BASE_URL="https://openrouter.ai/api/v1"
 AI_API_KEY="replace-with-openrouter-key"
 AI_MODEL="openai/gpt-4.1-mini"
-AI_PAID_MODEL=""
 AI_ZDR_REQUIRED="true"
 AI_JSON_MODE="auto"
 AI_TIMEOUT_MS="25000"
 ```
 
 Every completion includes `provider: { data_collection: "deny", zdr: true }`,
-`HTTP-Referer: https://shepstudy.com`, and `X-Title: ShepherdStudy`. These constraints
+`HTTP-Referer: https://shepstudy.org`, and `X-Title: ShepherdStudy`. These constraints
 remain on retries. No eligible endpoint means a failure; the app never retries
 with a weaker privacy policy or a different provider. Review OpenRouter's
 [ZDR policies and account settings](https://openrouter.ai/docs/guides/features/zdr),
@@ -168,7 +171,6 @@ AI_PROVIDER="local"
 AI_BASE_URL="http://192.168.1.50:8000/v1"
 AI_API_KEY=""
 AI_MODEL="local-model"
-AI_PAID_MODEL=""
 AI_ZDR_REQUIRED="true"
 AI_ALLOW_PRIVATE_HTTP="true"
 AI_JSON_MODE="auto"
@@ -196,7 +198,6 @@ AI_PROVIDER="openai-compatible"
 AI_BASE_URL="https://inference.example.com/v1"
 AI_API_KEY="replace-with-provider-key"
 AI_MODEL="provider-model-id"
-AI_PAID_MODEL=""
 AI_ZDR_REQUIRED="true"
 AI_JSON_MODE="auto"
 AI_TIMEOUT_MS="25000"
@@ -218,8 +219,7 @@ and settings there too.
 | `AI_PROVIDER` | `openrouter-zdr`, `local`, `openai-compatible`, or `openai` |
 | `AI_BASE_URL` | OpenRouter defaults to `https://openrouter.ai/api/v1`; local defaults to `http://localhost:11434/v1`; explicit OpenAI defaults to its official HTTPS API; generic requires a URL |
 | `AI_API_KEY` | Required except for `local` |
-| `AI_MODEL` | Standard model for anonymous/free traffic and paid traffic without an override |
-| `AI_PAID_MODEL` | Optional evaluated paid-tier model; otherwise uses the standard model |
+| `AI_MODEL` | Model for Study and Interlinear |
 | `AI_ZDR_REQUIRED` | OpenRouter routing constraint, or operator privacy-policy attestation elsewhere; unset/false does not attest ZDR elsewhere |
 | `AI_JSON_MODE` | `auto` (default), `json_object`, or `prompt_only` |
 | `AI_ALLOW_PRIVATE_HTTP` | Only literal `true` allows production HTTP outside loopback |
@@ -239,25 +239,23 @@ Zod. Authentication, rate-limit, privacy-routing and connection errors receive
 provider-neutral messages without raw upstream details.
 
 Unset **all** the supported `AI_*` variables to retain the legacy `OPENAI_API_KEY`,
-`OPENAI_MODEL`, `OPENAI_PAID_MODEL`, `OPENAI_ORGANIZATION`, and `OPENAI_PROJECT`
+`OPENAI_MODEL`, `OPENAI_ORGANIZATION`, and `OPENAI_PROJECT`
 configuration. The legacy default remains `gpt-4.1-mini`. Legacy keys, organization,
 project and models are ignored when `AI_*` is configured. Provider defaults are
 `openai/gpt-4.1-mini` for OpenRouter, `local-model` for local inference, and `default`
 for generic APIs; set `AI_MODEL` to the actual served model for local/generic
-endpoints. Paid tiers retain the standard model unless explicitly overridden.
+endpoints.
 
 `getAiPrivacyPosture()` exposes only the provider label and boolean ZDR,
 no-training and self-hosted metadata. It reports declared/enforced configuration,
 not an audit of the provider. Local/generic configurations report ZDR/no-training
 only when attested with `AI_ZDR_REQUIRED=true`; legacy OpenAI does not claim ZDR.
 
-Study inference receives prompts, relevant conversation text and selected
-references. Word Lens receives verse text and language tokens. Memorization
-inference receives saved references and the selected translation. Account IDs,
-names and emails are not attached; written recall answers are scored without AI
-and never sent for inference. Users can still include personal details in their
-own study prompts. Saved study history remains in ShepherdStudy independently
-of provider retention. See `/privacy` for disclosures.
+Study inference receives prompts, relevant conversation text, selected
+references, and any grounded candidates. Word Lens receives verse text and
+language tokens. Provider retention depends on the deployment. See
+`/privacy` for details. `NEXT_PUBLIC_STUDY_HISTORY_RECENT_TURNS` sets the
+number of full turns sent for follow-ups (default 8, range 2–24).
 
 ## Resumable Interlinear prewarming
 
@@ -359,7 +357,7 @@ Playwright starts the local Next.js server automatically (or reuses one on port
 66-book navigation, keyword/Strong's/reference search, Diff and Parallel
 comparison, the real Knowledge Tree and Constellation Map, leaf pagination,
 lexicon/concordance study, related neighborhoods, and 390×844 mobile navigation
-and overflow. Existing smoke, memorization, and Interlinear tests remain intact.
+and overflow. Other suites cover Study streaming, reader settings, and Interlinear.
 
 Browser fixtures intercept DB/AI API routes with `page.route(...)`; no live
 database or AI API key is required. Knowledge Tree responses remain real because
@@ -372,18 +370,23 @@ reports. Database concurrency integration tests are opt-in via
 
 ## API endpoints
 
-- `POST /api/register` (requires a `turnstileToken` from the registration widget)
-- `POST /api/study` and study thread/history routes
-- `GET /api/bible/search` (keyword, reference, and Strong's lookup)
+- `POST /api/study` accepts a prompt or passage and optional in-page `history`.
+  Send `stream: true` for SSE events (`meta`, `delta`, `done` or `error`).
+- `GET|POST /api/bible/search` supports keyword, reference, and Strong's lookup.
+- `GET /api/bible/translations`, `POST /api/passage-preview`
+- `GET /api/bible/crossrefs` for classic cross-references
 - `GET /api/knowledge-tree` (regions, node details, filtering, or `map=1`)
 - `GET /api/bible/related` (semantic neighbors by `ref`, or paginated members by `leaf`)
 - `POST /api/verse-compare` (2–6 translation columns)
 - `POST /api/word-lens` (full Interlinear; fills full + map caches)
 - `POST /api/word-lens/map` (compact alignment reads)
 - `GET /api/word-analytics?mode=lexicon` and `POST /api/word-analytics`
-- `POST /api/donations/checkout` (creates a hosted, one-time Stripe Checkout session)
-- `GET /api/memorize` and authenticated memorization passage/attempt/recommendation routes
-- `GET|POST /api/auth/[...nextauth]`
+- `GET /api/health` checks database availability.
+- `POST /api/csp-report` accepts bounded browser security reports.
+- `GET /api/metrics/usage` requires `Authorization: Bearer <ADMIN_METRICS_KEY>`.
+  It returns anonymous totals and seven-day breakdowns by feature and action.
+- `GET /api/maintenance/cleanup` requires `Authorization: Bearer <CRON_SECRET>`.
+  It removes expired Word Lens cache rows, ESV cache rows, and rate-limit buckets.
 
 ## Bible data architecture
 
@@ -392,14 +395,12 @@ reports. Database concurrency integration tests are opt-in via
 - Additional translated editions are requested on demand from the Digital
   Bible Society and cached without bulk-ingesting their library. The catalog is
   cached for 24 hours and chapter responses for 7 days to minimize upstream
-  traffic. Edition copyright and source metadata travel with displayed and
-  saved Scripture snapshots.
+  traffic. Edition copyright and source metadata travel with displayed Scripture.
 - ESV text is requested on demand from Crossway under one application identity.
   A shared expiring cache is hard-capped at 450 verse slots and below 45% of any
   book. Aggregate response/page budgets also cover comparisons, multi-passage
-  studies, recommendation previews, long study threads, and saved memorization
-  sets. Study history, memorization records, and Word Lens caches retain ESV
-  references and derived work without duplicating raw ESV text. Cache hits
+  studies, and recommendation previews. Earlier turns hide ESV quotations.
+  Word Lens caches omit raw ESV text and rehydrate it on demand. Cache hits
   update recency, least-recently-used verses are evicted first, and the default
   seven-day expiry periodically refreshes popular text from Crossway.
 - English translation lists begin with NASB (the default), ESV, KJV, and WEB;
@@ -432,11 +433,6 @@ reports. Database concurrency integration tests are opt-in via
 
 ## Notes
 
-- If not logged in, study responses are returned but not saved.
-- Configure the AI provider and standard model with `AI_PROVIDER` / `AI_MODEL`.
-- Anonymous, free, and paid quota policies are separate. `AI_PAID_MODEL`
-  opts paid accounts into an evaluated higher-quality model; if omitted, paid
-  accounts safely retain the standard model.
 - `/study` modes:
   - `passage_only`: "Passage Companion" with default behavior "Context & Companion"
   - `prompt_only`: "Topical Discovery" with default behavior "Topical Scout" and optional anchor passage from recommendations

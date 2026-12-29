@@ -10,8 +10,6 @@ import { parseScriptureReference } from "@/lib/scripture";
 import { StudyAssistantPanel } from "@/components/study/study-assistant-panel";
 import { StudyPassagePanel } from "@/components/study/study-passage-panel";
 import { StudyRecommendations, StudyRelatedNeighborhoods } from "@/components/study/study-recommendations";
-import { StudyThreadPanel } from "@/components/study/study-thread-panel";
-import { useAuthStatus } from "@/hooks/use-auth-status";
 import { useStudySession } from "@/hooks/use-study-session";
 import { PassagePreviewPayload } from "@/lib/study-client-contract";
 import { getStudyPassages } from "@/lib/study-contract";
@@ -34,22 +32,14 @@ export default function StudyPage() {
   const [previewLoading, setPreviewLoading] = useState(false);
   const [previewError, setPreviewError] = useState<string | null>(null);
   const [previewPrompt, setPreviewPrompt] = useState("");
-  const { status: sessionStatus } = useAuthStatus();
   const router = useRouter();
 
   const {
     turns,
-    threads,
-    activeThreadId,
     pendingTurn,
     error,
     isLoading,
-    isHistoryLoading,
-    loadThreads,
-    loadThread,
-    archiveThread,
-    renameThread,
-    startNewThread,
+    resetStudy,
     submitPrompt,
     selectRecommendation,
     cancelPendingStudy
@@ -70,9 +60,9 @@ export default function StudyPage() {
     setPreviewData(null);
     setPreviewError(null);
     setPreviewPrompt("");
-    startNewThread();
+    resetStudy();
     window.scrollTo({ top: 0, behavior: "auto" });
-  }, [startNewThread]);
+  }, [resetStudy]);
 
   useEffect(() => {
     if (typeof window === "undefined") {
@@ -107,12 +97,6 @@ export default function StudyPage() {
       window.removeEventListener("study:new", onNewStudyEvent);
     };
   }, [resetStudyView]);
-
-  useEffect(() => {
-    if (sessionStatus === "authenticated") {
-      void loadThreads();
-    }
-  }, [sessionStatus, loadThreads]);
 
   useEffect(() => {
     if (turns.length === 0) {
@@ -293,42 +277,19 @@ export default function StudyPage() {
   }
 
   return (
-    <section className={`studyWorkspace${sessionStatus === "authenticated" ? " withHistory" : ""}`}>
-      {sessionStatus === "authenticated" ? (
-        <aside className="studyHistoryRail">
-          <StudyThreadPanel
-            threads={threads}
-            activeThreadId={activeThreadId}
-            isLoading={isHistoryLoading}
-            onNewThread={resetStudyView}
-            onSelectThread={async (threadId) => {
-              setEntryInput("");
-              setPreviewSelection(null);
-              setPreviewData(null);
-              setPreviewError(null);
-              setPreviewPrompt("");
-              const loadedThread = await loadThread(threadId);
-              if (loadedThread) {
-                if (loadedThread.thread.translation) {
-                  setTranslation(loadedThread.thread.translation);
-                }
-                window.scrollTo({ top: 0, behavior: "auto" });
-              }
-            }}
-            onArchiveThread={(threadId) => {
-              void archiveThread(threadId);
-            }}
-            onRenameThread={(threadId, title) => {
-              void renameThread(threadId, title);
-            }}
-          />
-        </aside>
-      ) : null}
-
+    <section className="studyWorkspace">
       <div className="grid studyChatLayout studyMain">
         <article className="card studyTopSettings">
           <div className="studyTopHeader">
-            <h1>Study Companion</h1>
+            <div>
+              <h1>Study Companion</h1>
+              <p className="muted">This conversation is temporary. Reloading clears it.</p>
+              {hasStudyContent ? (
+                <button type="button" className="linkButton" onClick={resetStudyView}>
+                  Start a new study
+                </button>
+              ) : null}
+            </div>
             <TranslationPicker
               id="study-translation"
               className="versionField studyVersionField"

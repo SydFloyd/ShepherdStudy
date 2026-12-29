@@ -8,9 +8,7 @@ const recentKey = "shepherdstudy.recentJumps.v1";
 test.beforeEach(async ({ page }) => {
   await page.route("**/api/**", async (route) => {
     const path = new URL(route.request().url()).pathname;
-    if (path === "/api/auth/session") return route.fulfill({ json: {} });
     if (path === "/api/bible/translations") return route.fulfill({ json: { translations: [], remoteAvailable: false } });
-    if (path === "/api/account") return route.fulfill({ json: { account: { preferredLanguage: "eng" } } });
     await route.fulfill({ status: 500, json: { error: `Unmocked endpoint: ${path}` } });
     throw new Error(`Reading experience must not need a DB or AI: ${path}`);
   });
@@ -26,6 +24,23 @@ async function openReadDirectory(page: Page) {
   // Shortcuts attach after hydration; do not race a keypress against that effect.
   await expect(page.locator("html")).toHaveAttribute("data-theme", /parchment|dark|high-contrast/);
 }
+
+test("the language filter survives a reload and can return to all languages", async ({ page }) => {
+  await openReadDirectory(page);
+  const picker = page.getByRole("combobox", { name: "Bible version" });
+  const language = page.getByRole("combobox", { name: "Language" });
+  await picker.click();
+  await language.selectOption("heb");
+  await page.reload();
+  await expect(page.locator("html")).toHaveAttribute("data-theme", "parchment");
+  await picker.click();
+  await expect(language).toHaveValue("heb");
+  await language.selectOption("");
+  await page.reload();
+  await expect(page.locator("html")).toHaveAttribute("data-theme", "parchment");
+  await picker.click();
+  await expect(language).toHaveValue("");
+});
 
 test("display preferences apply, persist after reload, and reset every default", async ({ page }) => {
   await openReadDirectory(page);
@@ -194,7 +209,7 @@ test("desktop Tools menu lists study tools and closes on Escape", async ({ page 
   await expect(tools).toHaveAttribute("aria-expanded", "false");
   await tools.click();
   await expect(tools).toHaveAttribute("aria-expanded", "true");
-  for (const name of ["Search", "Compare", "Interlinear", "Lexicon", "Memorize"]) {
+  for (const name of ["Search", "Compare", "Interlinear", "Lexicon"]) {
     await expect(page.getByRole("menuitem", { name, exact: true })).toBeVisible();
   }
   await page.keyboard.press("Escape");
@@ -211,7 +226,7 @@ test.describe("mobile reading controls", () => {
     }
     await expectNoOverflow();
     await page.getByRole("button", { name: "Menu", exact: true }).click();
-    for (const name of ["Read", "Study", "Search", "Explore", "Compare", "Interlinear", "Memorize"]) {
+    for (const name of ["Read", "Study", "Search", "Explore", "Compare", "Interlinear"]) {
       await expect(page.getByRole("menuitem", { name, exact: true })).toBeVisible();
     }
     const display = await openDisplay(page);

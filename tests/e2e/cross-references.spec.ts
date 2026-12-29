@@ -5,8 +5,6 @@ import type { CrossReferencesResponse } from "../../lib/cross-references-contrac
 test("classic cross-references load from the bundled corpus and appear in the verse drawer", async ({ page, request }) => {
   const errors: string[] = [];
   page.on("pageerror", (error) => errors.push(error.message));
-  await page.route("**/api/auth/session", (route) => route.fulfill({ json: {} }));
-  await page.route("**/api/account", (route) => route.fulfill({ json: { account: { preferredLanguage: "eng" } } }));
   await page.route("**/api/bible/translations**", (route) => route.fulfill({ json: { translations: [], remoteAvailable: false } }));
 
   for (const [ref, target, votes, scripture] of [

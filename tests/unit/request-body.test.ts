@@ -1,8 +1,4 @@
-import {
-  readJsonBody,
-  readUrlEncodedBody,
-  RequestBodyError
-} from "@/lib/request-body";
+import { readJsonBody, RequestBodyError } from "@/lib/request-body";
 
 describe("bounded request body parsing", () => {
   it("parses a JSON body within the limit", async () => {
@@ -48,16 +44,5 @@ describe("bounded request body parsing", () => {
       code: "invalid_json",
       status: 400
     });
-  });
-
-  it("accepts bounded URL-encoded forms only", async () => {
-    const request = new Request("http://localhost/api/test", {
-      method: "POST",
-      headers: { "content-type": "application/x-www-form-urlencoded" },
-      body: "email=test%40example.com"
-    });
-
-    const form = await readUrlEncodedBody(request);
-    expect(form.get("email")).toBe("test@example.com");
   });
 });

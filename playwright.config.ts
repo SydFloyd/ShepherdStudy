@@ -1,7 +1,7 @@
 import path from "node:path";
 import { defineConfig } from "@playwright/test";
 
-const scriptureFixture = path.resolve(__dirname, "tests/e2e/fixtures/local-scripture.cjs");
+const scriptureFixture = path.resolve(import.meta.dirname, "tests/e2e/fixtures/local-scripture.cjs");
 
 export default defineConfig({
   testDir: "./tests/e2e",

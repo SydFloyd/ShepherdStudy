@@ -96,13 +96,6 @@ export type StudyResponsePayload = {
   recommendations: StudyRecommendation[];
   relatedNeighborhoods?: Array<{ id: string; label: string; keywords: string[] }>;
   providerNotice?: string;
-  saved: boolean;
-  thread?: {
-    id: string;
-    title: string | null;
-    archivedAt: string | null;
-    updatedAt: string;
-  };
 };
 
 export function getStudyPassages(input: {

@@ -16,8 +16,7 @@ function makeTurn(
       context: "Context text",
       relevance: "Relevance text",
       passage: null,
-      recommendations: [],
-      saved: false
+      recommendations: []
     }
   };
 }
@@ -49,7 +48,6 @@ describe("study client utils", () => {
           context: `Context ${index + 1}`,
           relevance: `Relevance ${index + 1}`,
           recommendations: [],
-          saved: false,
           passage: {
             origin: "anchor",
             reference: `John 1:${index + 1}`,

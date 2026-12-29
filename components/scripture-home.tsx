@@ -13,8 +13,7 @@ const WORKFLOWS = [
   { href: "/search", title: "Search & Concordance", description: "Find a word, phrase, or Strong’s entry in Scripture." },
   { href: "/compare", title: "Parallel Compare", description: "Read Bible translations alongside one another." },
   { href: "/word-lens", title: "Dynamic Interlinear", description: "Explore Hebrew and Greek, with clearly labeled AI assistance." },
-  { href: "/study", title: "Private AI Study", description: "Bring a question to an assistant. Weigh its suggestions against Scripture." },
-  { href: "/memorize", title: "Memorize", description: "Practice recalling Scripture at your own pace." }
+  { href: "/study", title: "Private AI Study", description: "Bring a question to an assistant. Weigh its suggestions against Scripture." }
 ];
 
 export function ScriptureHome({ initialTranslation }: { initialTranslation: string }) {

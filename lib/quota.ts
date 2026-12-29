@@ -17,85 +17,15 @@ function readPositiveInteger(
   return Math.min(parsed, maximum);
 }
 
-export type QuotaTier = "ANONYMOUS" | "FREE" | "PAID";
-
-function getQuotaPolicy(tier: QuotaTier, feature: QuotaFeature) {
-  if (tier === "ANONYMOUS") {
-    return feature === "STUDY"
-      ? {
-          daily: readPositiveInteger(
-            process.env.ANONYMOUS_STUDY_DAILY_LIMIT,
-            5,
-            10_000
-          ),
-          burst: readPositiveInteger(
-            process.env.ANONYMOUS_STUDY_BURST_PER_MINUTE,
-            3,
-            1_000
-          )
-        }
-      : {
-          daily: readPositiveInteger(
-            process.env.ANONYMOUS_INTERLINEAR_DAILY_LIMIT,
-            20,
-            10_000
-          ),
-          burst: readPositiveInteger(
-            process.env.ANONYMOUS_INTERLINEAR_BURST_PER_MINUTE,
-            8,
-            1_000
-          )
-        };
-  }
-
-  if (tier === "PAID") {
-    return feature === "STUDY"
-      ? {
-          daily: readPositiveInteger(
-            process.env.PAID_STUDY_DAILY_LIMIT,
-            2_000,
-            100_000
-          ),
-          burst: readPositiveInteger(
-            process.env.PAID_STUDY_BURST_PER_MINUTE,
-            30,
-            10_000
-          )
-        }
-      : {
-          daily: readPositiveInteger(
-            process.env.PAID_INTERLINEAR_DAILY_LIMIT,
-            5_000,
-            100_000
-          ),
-          burst: readPositiveInteger(
-            process.env.PAID_INTERLINEAR_BURST_PER_MINUTE,
-            60,
-            10_000
-          )
-        };
-  }
-
+function getQuotaPolicy(feature: QuotaFeature) {
   return feature === "STUDY"
     ? {
-        daily: readPositiveInteger(process.env.STUDY_DAILY_LIMIT, 40, 10_000),
-        burst: readPositiveInteger(
-          process.env.STUDY_BURST_PER_MINUTE,
-          8,
-          1_000
-        )
+        daily: readPositiveInteger(process.env.ANONYMOUS_STUDY_DAILY_LIMIT, 5, 10_000),
+        burst: readPositiveInteger(process.env.ANONYMOUS_STUDY_BURST_PER_MINUTE, 3, 1_000)
       }
     : {
-        daily: readPositiveInteger(
-          process.env.INTERLINEAR_DAILY_LIMIT,
-          120,
-          10_000
-        ),
-        burst: readPositiveInteger(
-          process.env.INTERLINEAR_BURST_PER_MINUTE,
-          20,
-          1_000
-        )
+        daily: readPositiveInteger(process.env.ANONYMOUS_INTERLINEAR_DAILY_LIMIT, 20, 10_000),
+        burst: readPositiveInteger(process.env.ANONYMOUS_INTERLINEAR_BURST_PER_MINUTE, 8, 1_000)
       };
 }
 
@@ -103,7 +33,6 @@ type QuotaDecision =
   | {
       allowed: true;
       feature: QuotaFeature;
-      tier: QuotaTier;
       limit: number;
       remaining: number;
       resetAt: string;
@@ -111,7 +40,6 @@ type QuotaDecision =
   | {
       allowed: false;
       feature: QuotaFeature;
-      tier: QuotaTier;
       limit: number;
       remaining: number;
       resetAt: string;
@@ -129,14 +57,8 @@ function nextUtcDayStart(date: Date) {
   return start;
 }
 
-function getActorKey(input: { userId?: string | null; request: Request }) {
-  if (input.userId) {
-    return `user:${input.userId}`;
-  }
-
-  return `anon:${getPseudonymousRequestActor(input.request.headers, {
-    includeUserAgent: true
-  })}`;
+function getActorKey(request: Request) {
+  return `anon:${getPseudonymousRequestActor(request.headers)}`;
 }
 
 export const __testables = {
@@ -146,18 +68,6 @@ export const __testables = {
   readPositiveInteger,
   getQuotaPolicy
 };
-
-async function resolveQuotaTier(userId?: string | null): Promise<QuotaTier> {
-  if (!userId) {
-    return "ANONYMOUS";
-  }
-
-  const user = await prisma.user.findUnique({
-    where: { id: userId },
-    select: { accountTier: true }
-  });
-  return user?.accountTier === "PAID" ? "PAID" : "FREE";
-}
 
 function isRetryableQuotaConflict(error: unknown) {
   if (!error || typeof error !== "object") {
@@ -169,19 +79,14 @@ function isRetryableQuotaConflict(error: unknown) {
 
 export async function consumeQuota(input: {
   request: Request;
-  userId?: string | null;
   feature: QuotaFeature;
   tokenCount?: number;
 }): Promise<QuotaDecision> {
   const now = new Date();
   const day = startOfUtcDay(now);
   const resetAt = nextUtcDayStart(now).toISOString();
-  const actorKey = getActorKey({
-    userId: input.userId,
-    request: input.request
-  });
-  const tier = await resolveQuotaTier(input.userId);
-  const policy = getQuotaPolicy(tier, input.feature);
+  const actorKey = getActorKey(input.request);
+  const policy = getQuotaPolicy(input.feature);
   const limit = policy.daily;
   const burstLimit = policy.burst;
   const oneMinuteMs = 60_000;
@@ -203,7 +108,7 @@ export async function consumeQuota(input: {
           await tx.dailyQuotaUsage.create({
             data: {
               actorKey,
-              userId: input.userId ?? null,
+              userId: null,
               feature: input.feature,
               day,
               requestCount: 1,
@@ -216,7 +121,6 @@ export async function consumeQuota(input: {
           return {
             allowed: true as const,
             feature: input.feature,
-            tier,
             limit,
             remaining: Math.max(0, limit - 1),
             resetAt
@@ -227,7 +131,6 @@ export async function consumeQuota(input: {
           return {
             allowed: false as const,
             feature: input.feature,
-            tier,
             limit,
             remaining: 0,
             resetAt,
@@ -248,7 +151,6 @@ export async function consumeQuota(input: {
           return {
             allowed: false as const,
             feature: input.feature,
-            tier,
             limit,
             remaining: Math.max(0, limit - usage.requestCount),
             resetAt,
@@ -277,7 +179,6 @@ export async function consumeQuota(input: {
         return {
           allowed: true as const,
           feature: input.feature,
-          tier,
           limit,
           remaining: Math.max(0, limit - updated.requestCount),
           resetAt

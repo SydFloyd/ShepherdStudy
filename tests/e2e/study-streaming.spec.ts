@@ -20,8 +20,7 @@ const response: StudyResponsePayload = {
   relevance: "",
   passage: null,
   passages: [],
-  recommendations: [{ reference: "Matthew 6:9", translation: "dbs:ENGNASB", preview: "Pray, then, in this way." }],
-  saved: false
+  recommendations: [{ reference: "Matthew 6:9", translation: "dbs:ENGNASB", preview: "Pray, then, in this way." }]
 };
 
 declare global {

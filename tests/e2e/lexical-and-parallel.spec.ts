@@ -18,8 +18,6 @@ function lensPayload(mode: "lexical" | "ai", translation = "web", cached = false
 }
 
 test.beforeEach(async ({ page }) => {
-  await page.route("**/api/auth/session", (route) => route.fulfill({ json: {} }));
-  await page.route("**/api/account", (route) => route.fulfill({ json: { account: { preferredLanguage: "eng" } } }));
   await page.route("**/api/bible/translations", (route) => route.fulfill({ json: { translations: [], remoteAvailable: false } }));
 });
 

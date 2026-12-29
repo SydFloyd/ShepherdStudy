@@ -1,6 +1,6 @@
-const mocks = vi.hoisted(() => ({ completion: vi.fn(), model: vi.fn(() => "tier-model") }));
+const mocks = vi.hoisted(() => ({ completion: vi.fn(), model: vi.fn(() => "standard-model") }));
 vi.mock("@/lib/ai-provider", () => ({ createAiJsonCompletion: mocks.completion }));
-vi.mock("@/lib/model-tier", () => ({ getAiModelForTier: mocks.model }));
+vi.mock("@/lib/ai-model", () => ({ getAiModel: mocks.model }));
 
 import { generateWordLensAnalysis, generateWordLensInterlinearMap } from "@/lib/original-word-lens";
 
@@ -23,17 +23,17 @@ it("generates glosses and optional notes in exactly one provider call with langu
   ]);
   expect(mocks.completion).toHaveBeenCalledTimes(1);
   const request = mocks.completion.mock.calls[0][0];
-  expect(request.model).toBe("tier-model");
-  expect(mocks.model).toHaveBeenCalledWith("ANONYMOUS");
+  expect(request.model).toBe("standard-model");
+  expect(mocks.model).toHaveBeenCalledOnce();
   expect(JSON.parse(request.messages[1].content)).toMatchObject(input);
   expect(request.messages[0].content).toContain("Never explain grammar");
 });
 
-it("keeps the map-only API compatible while forwarding language metadata and the selected tier model", async () => {
+it("keeps the map-only API compatible while forwarding language metadata and the selected model", async () => {
   mocks.completion.mockResolvedValue({ rows: [{ position: 1, aiTranslation: "الكلمة" }] });
-  expect(await generateWordLensInterlinearMap({ ...input, model: "paid-model" })).toEqual([{ position: 1, aiTranslation: "الكلمة" }]);
+  expect(await generateWordLensInterlinearMap({ ...input, model: "custom-model" })).toEqual([{ position: 1, aiTranslation: "الكلمة" }]);
   expect(mocks.completion).toHaveBeenCalledTimes(1);
-  expect(mocks.completion.mock.calls[0][0]).toMatchObject({ model: "paid-model" });
+  expect(mocks.completion.mock.calls[0][0]).toMatchObject({ model: "custom-model" });
   expect(JSON.parse(mocks.completion.mock.calls[0][0].messages[1].content)).toMatchObject(input);
 });
 

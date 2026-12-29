@@ -80,12 +80,10 @@ export function getRequestMeta(input: {
   requestId: string;
   route: string;
   method?: string;
-  userId?: string | null;
 }) {
   return {
     requestId: input.requestId,
     route: input.route,
-    method: input.method,
-    userId: input.userId ?? undefined
+    method: input.method
   };
 }

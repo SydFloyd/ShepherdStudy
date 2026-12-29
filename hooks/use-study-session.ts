@@ -5,8 +5,6 @@ import { BibleTranslationId, isEsvTranslation } from "@/lib/bible";
 import {
   PassagePreviewPayload,
   PendingStudyTurn,
-  StudyThreadDetail,
-  StudyThreadSummary,
   StudyTurn
 } from "@/lib/study-client-contract";
 import { buildHistory, parseJsonSafe } from "@/lib/study-client-utils";
@@ -77,11 +75,8 @@ async function readStudyStream(response: Response, handlers: {
 
 export function useStudySession() {
   const [turns, setTurns] = useState<StudyTurn[]>([]);
-  const [threads, setThreads] = useState<StudyThreadSummary[]>([]);
-  const [activeThreadId, setActiveThreadId] = useState<string | null>(null);
   const [pendingTurn, setPendingTurn] = useState<PendingStudyTurn | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [isHistoryLoading, setIsHistoryLoading] = useState(false);
   const activeRequest = useRef<AbortController | null>(null);
   const turnSequence = useRef(0);
   const isLoading = pendingTurn !== null;
@@ -90,129 +85,20 @@ export function useStudySession() {
     activeRequest.current?.abort();
   }
 
-  const discardPendingStudy = useCallback(() => {
-    const request = activeRequest.current;
-    activeRequest.current = null;
-    request?.abort();
-    setPendingTurn(null);
-  }, []);
-
   useEffect(() => () => {
     const request = activeRequest.current;
     activeRequest.current = null;
     request?.abort();
   }, []);
 
-  function upsertThread(summary: StudyThreadSummary) {
-    setThreads((current) => {
-      const next = [summary, ...current.filter((item) => item.id !== summary.id)];
-      next.sort((a, b) => Date.parse(b.updatedAt) - Date.parse(a.updatedAt));
-      return next;
-    });
-  }
-
-  const loadThreads = useCallback(async () => {
-    setIsHistoryLoading(true);
-    const response = await fetch("/api/study/threads");
-    const data = (await parseJsonSafe(response)) as
-      | { threads: StudyThreadSummary[] }
-      | { error: string };
-
-    if (!response.ok || "error" in data) {
-      setThreads([]);
-      setIsHistoryLoading(false);
-      return;
-    }
-
-    setThreads(data.threads);
-    setIsHistoryLoading(false);
-  }, []);
-
-  useEffect(() => {
-    void loadThreads();
-  }, [loadThreads]);
-
-  async function loadThread(threadId: string) {
-    discardPendingStudy();
-    setIsHistoryLoading(true);
-    const response = await fetch(`/api/study/threads/${threadId}`);
-    const data = (await parseJsonSafe(response)) as
-      | StudyThreadDetail
-      | { error: string };
-
-    if (!response.ok || "error" in data) {
-      const message =
-        "error" in data ? data.error : "Unable to load study thread.";
-      setError(message);
-      setIsHistoryLoading(false);
-      return null;
-    }
-
-    setTurns(data.turns);
-    setActiveThreadId(data.thread.id);
-    upsertThread(data.thread);
-    setError(null);
-    setIsHistoryLoading(false);
-    return data;
-  }
-
-  async function archiveThread(threadId: string) {
-    const response = await fetch(`/api/study/threads/${threadId}`, {
-      method: "PATCH",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ archive: true })
-    });
-
-    if (!response.ok) {
-      const data = (await parseJsonSafe(response)) as { error?: string };
-      setError(data.error ?? "Unable to archive study thread.");
-      return false;
-    }
-
-    setThreads((current) => current.filter((item) => item.id !== threadId));
-
-    if (activeThreadId === threadId) {
-      discardPendingStudy();
-      setActiveThreadId(null);
-      setTurns([]);
-    }
-    return true;
-  }
-
-  async function renameThread(threadId: string, title: string) {
-    const normalizedTitle = title.trim();
-    if (!normalizedTitle) {
-      return false;
-    }
-
-    const response = await fetch(`/api/study/threads/${threadId}`, {
-      method: "PATCH",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ title: normalizedTitle })
-    });
-
-    const data = (await parseJsonSafe(response)) as
-      | { thread: StudyThreadSummary }
-      | { error?: string };
-
-    if (!response.ok || !("thread" in data)) {
-      setError(("error" in data && data.error) || "Unable to rename study thread.");
-      return false;
-    }
-
-    upsertThread(data.thread);
-    if (activeThreadId === data.thread.id) {
-      setActiveThreadId(data.thread.id);
-    }
-    return true;
-  }
-
-  const startNewThread = useCallback(() => {
-    discardPendingStudy();
-    setActiveThreadId(null);
+  const resetStudy = useCallback(() => {
+    const request = activeRequest.current;
+    activeRequest.current = null;
+    request?.abort();
+    setPendingTurn(null);
     setTurns([]);
     setError(null);
-  }, [discardPendingStudy]);
+  }, []);
 
   function buildPreviewPassage(
     preview: PassagePreviewPayload
@@ -338,9 +224,6 @@ export function useStudySession() {
           passages: input.passages,
           prompt: input.prompt,
           history: buildHistory(turns),
-          threadId: activeThreadId ?? undefined,
-          kind: input.kind,
-          userText: input.userText,
           stream: true
         })
       });
@@ -381,16 +264,6 @@ export function useStudySession() {
         { id: pendingId, kind: input.kind, userText: input.userText, response: studyData }
       ]);
 
-      if (studyData.thread) {
-        upsertThread({
-          id: studyData.thread.id,
-          title: studyData.thread.title ?? "Untitled Study",
-          translation: input.translation,
-          archivedAt: studyData.thread.archivedAt,
-          updatedAt: studyData.thread.updatedAt
-        });
-        setActiveThreadId(studyData.thread.id);
-      }
       return true;
     } catch (failure) {
       if (activeRequest.current !== request) return null;
@@ -462,18 +335,10 @@ export function useStudySession() {
 
   return {
     turns,
-    threads,
-    activeThreadId,
     pendingTurn,
     error,
     isLoading,
-    isHistoryLoading,
-    setError,
-    loadThreads,
-    loadThread,
-    archiveThread,
-    renameThread,
-    startNewThread,
+    resetStudy,
     submitPrompt,
     selectRecommendation,
     cancelPendingStudy
