@@ -34,10 +34,23 @@ function dispatch(request: Request, env: Env, ctx: Context) {
   );
 }
 
+const SCANNER_PROBE_PATTERN =
+  /(?:^|\/)\.env(?:$|\/|\.)|\.php(?:$|\/)|^\/(?:\.git(?:\/|$)|@id\/|@fs\/|wp-(?:admin|login|content|includes)(?:\/|$)|xmlrpc\.php$|cgi-bin\/|vendor\/phpunit(?:\/|$))/i;
+
+function isScannerProbePath(pathname: string) {
+  let decoded = pathname;
+  try {
+    decoded = decodeURIComponent(pathname);
+  } catch {
+    // Keep raw pathname when a scanner sends malformed percent-encoding.
+  }
+  return SCANNER_PROBE_PATTERN.test(decoded);
+}
+
 export default {
   async fetch(request: Request, env: Env, ctx: Context) {
     const url = new URL(request.url);
-    if (url.pathname.startsWith("/_shepherd-data/")) {
+    if (url.pathname.startsWith("/_shepherd-data/") || isScannerProbePath(url.pathname)) {
       return withSecurityHeaders(new Response("Not Found", { status: 404 }), url.pathname);
     }
     if (url.hostname === "www.shepstudy.org") {

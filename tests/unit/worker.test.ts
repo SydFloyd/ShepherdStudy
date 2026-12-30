@@ -29,6 +29,22 @@ describe("Cloudflare Worker", () => {
     expect(env.ASSETS.fetch).not.toHaveBeenCalled();
   });
 
+  it.each([
+    "/.env",
+    "/frontend/.env",
+    "/images/admin.php",
+    "/.git/config",
+    "/@id/__vite-browser-external:payload",
+    "/@fs/proc/self/environ",
+    "/wp-login.php",
+    "/wp-admin/install.php"
+  ])("short-circuits scanner probe %s without invoking SSR", async (probePath) => {
+    const response = await worker.fetch(request(probePath), env, ctx);
+    expect(response.status).toBe(404);
+    expect(response.headers.get("x-frame-options")).toBe("DENY");
+    expect(dispatch).not.toHaveBeenCalled();
+  });
+
   it("trusts edge IPs in the Worker and preserves route-specific headers", async () => {
     dispatch.mockImplementationOnce(async () => {
       expect(databaseRequest.getStore()?.assets).toBe(env.ASSETS);
