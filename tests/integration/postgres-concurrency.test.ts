@@ -1,15 +1,26 @@
 import { randomUUID } from "node:crypto";
 
-import { QuotaFeature } from "@prisma/client";
-
-import { prisma } from "@/lib/prisma";
+import { PrismaPg } from "@prisma/adapter-pg";
+import { PrismaClient, QuotaFeature } from "@prisma/client";
 
 const describePostgres =
   process.env.RUN_POSTGRES_INTEGRATION === "1" ? describe : describe.skip;
 
 describePostgres("PostgreSQL concurrency controls", () => {
+  let testPrisma: PrismaClient | undefined;
+
+  beforeAll(() => {
+    // CI runs against a local TCP Postgres container; use PrismaPg rather than
+    // the Neon WebSocket adapter used in Cloudflare Workers.
+    testPrisma = new PrismaClient({
+      adapter: new PrismaPg({ connectionString: process.env.DATABASE_URL })
+    });
+    (globalThis as { prisma?: PrismaClient }).prisma = testPrisma;
+  });
+
   afterAll(async () => {
-    await prisma.$disconnect();
+    await testPrisma?.$disconnect();
+    delete (globalThis as { prisma?: PrismaClient }).prisma;
   });
 
   it(
@@ -37,7 +48,7 @@ describePostgres("PostgreSQL concurrency controls", () => {
       expect(decisions.filter((decision) => decision.allowed)).toHaveLength(5);
       expect(decisions.filter((decision) => !decision.allowed)).toHaveLength(7);
 
-      await prisma.dailyQuotaUsage.deleteMany({ where: { actorKey } });
+      await testPrisma!.dailyQuotaUsage.deleteMany({ where: { actorKey } });
       vi.unstubAllEnvs();
     },
     30_000
